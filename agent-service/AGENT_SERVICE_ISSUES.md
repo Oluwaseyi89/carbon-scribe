@@ -6,23 +6,17 @@ Entries already filed as GitHub issues (labeled `agent-service`) are removed fro
 
 ## Foundation & Infra (1–14)
 
-1. **Add Dockerfile for agent-service** — Package the service into a production container image following the health-check pattern used in corporate-platform-backend.
 2. **Add docker-compose entry for local development** — Let contributors run agent-service alongside corporate-platform and project-portal with one command.
 4. **Add readiness check for Anthropic API reachability** — Verify the Anthropic client can reach the API before reporting the service ready.
 5. **Add readiness check for corporate-platform-backend reachability** — Confirm the upstream service is reachable before marking agent-service ready to serve traffic.
 6. **Add readiness check for project-portal-backend reachability** — Confirm the upstream Go service is reachable before marking agent-service ready to serve traffic.
-8. **Add request ID propagation middleware** — Generate or forward a request ID on every inbound call and attach it to all downstream logs and audit entries.
 10. **Add environment variable validation on startup** — Fail fast with a clear error if required env vars are missing or malformed, instead of surfacing failures at request time.
 11. **Extend `.env.example` as new config lands** — Add entries for rate limits, timeouts, and log level as those features are introduced.
 12. **Set up Kubernetes deployment manifest** — Add a `k8s/deployment.yaml` mirroring the liveness/readiness probe configuration documented in `implementation.md`.
-13. **Add request timeout middleware** — Enforce a maximum per-request duration so a stuck LLM call cannot hang a connection indefinitely.
 14. **Document local development setup in agent-service** — Add a README covering install, env setup, and how to run against local corporate-platform/project-portal instances.
 
 ## LLM Client & Reliability (15–22)
 
-15. **Add retry/backoff configuration to the Anthropic client** — Tune `maxRetries`/timeout on the shared client in `src/llm/client.ts` for production traffic.
-16. **Add per-agent cost logging** — Record `usage.input_tokens`/`output_tokens` per run so LLM spend is attributable to a specific agent and requester.
-18. **Add prompt-caching to shared system prompts** — Apply `cache_control` to each agent's system prompt since it's static across requests.
 20. **Add a circuit breaker for the Anthropic client** — Stop issuing new LLM calls temporarily after repeated failures, instead of retrying into a known outage.
 21. **Add streaming support for long-running agent runs** — Let long compliance-report drafts stream partial output back to the caller instead of blocking until completion.
 22. **Pin and document the Claude model version per agent** — Decide whether all four agents share `AGENT_MODEL` or need per-agent model overrides, and document the choice.
@@ -44,9 +38,7 @@ Entries already filed as GitHub issues (labeled `agent-service`) are removed fro
 
 ## Auth & Middleware (38–45)
 
-39. **Add per-caller rate limiting** — Reuse or mirror corporate-platform-backend's `rate-limit` module to cap requests per calling service/user.
 41. **Add CORS configuration** — Decide which origins are allowed to call agent-service directly, if any.
-43. **Add request validation middleware using the existing Zod schemas** — Validate `AgentRunRequest` bodies at the route boundary instead of trusting the cast in each controller.
 44. **Add an API-key mechanism for external callers** — Decide if any caller outside corporate-platform/project-portal needs access, and if so how it's authenticated.
 45. **Write tests for the auth middleware** — Cover missing token, wrong token, and valid token cases for `requireInternalAuth`.
 
@@ -58,7 +50,6 @@ Entries already filed as GitHub issues (labeled `agent-service`) are removed fro
 
 ## Corporate-Platform Client (51–62)
 
-52. **Implement `listMarketplaceCredits(filters)`** — Back the discovery agent's `search_marketplace_credits` tool with a real marketplace query.
 53. **Implement `getComplianceFramework(framework)`** — Fetch framework-specific reporting requirements from the `csrd`/`cbam`/`corsia`/`sbti`/`ghg-protocol` modules.
 54. **Implement `getRetirementHistory(companyId)`** — Back the compliance-report agent's evidence-gathering tool.
 55. **Implement `getAuditTrailEntries(companyId, period)`** — Pull prior audit-trail records into compliance-report evidence.
@@ -70,19 +61,16 @@ Entries already filed as GitHub issues (labeled `agent-service`) are removed fro
 
 ## Project-Portal Client (63–74)
 
-64. **Implement `getProject(projectId)`** — Fetch project details for both the PDD-draft and alert-triage agents.
 65. **Implement `getMonitoringAlerts(projectId, since)`** — Back the alert-triage agent's correlation tool.
 66. **Implement `getSatelliteTimeseries(projectId, metric)`** — Fetch NDVI/biomass time series for alert-triage correlation.
 67. **Implement `getIoTSensorReadings(projectId, since)`** — Fetch soil/methane/wildlife sensor data for alert-triage correlation.
 68. **Implement `getWeatherContext(projectId, since)`** — Fetch weather data so alert-triage can distinguish seasonal variation from genuine events.
-69. **Add auth token injection for project-portal client calls** — Ensure the client sends whatever credential project-portal-backend's `internal/auth` package expects.
 70. **Add retry logic to the project-portal HTTP client** — Handle transient 5xx/network failures from project-portal-backend gracefully.
 71. **Add response schema validation for project-portal client calls** — Validate responses with Zod so a Go backend contract change fails loudly instead of silently.
 73. **Write integration tests against a project-portal-backend test instance** — Verify the client's real HTTP calls against actual API contracts, not just mocks.
 
 ## Discovery Agent (75–86)
 
-76. **Finish `search_marketplace_credits` tool implementation** — Call the real `listMarketplaceCredits` client method once issue #52 lands.
 77. **Add a `get_company_preferences` tool** — Let the discovery agent fetch a buyer's saved compliance framework and co-benefit priorities instead of requiring them in every request.
 79. **Add a discovery-agent evaluation harness** — Build a small labeled set of buyer queries and expected shortlist quality to catch prompt regressions.
 80. **Add pagination/result-limiting to discovery output** — Cap the shortlist size so the agent doesn't return an unusably long list.

@@ -21,7 +21,6 @@ Current validation snapshot from this branch:
 
 ## Carbon Asset (20 issues)
 
-1. Replace generic `InvalidStatusTransition` usage for amount/ledger validation with dedicated SEP-41 input errors.
 4. Enforce methodology validation on mint via cross-contract call to `methodology_library`.
 5. Add optional requirement that `methodology_id` must exist before mint completion.
 6. Add mint-time host jurisdiction normalization and canonical code validation.
@@ -49,7 +48,6 @@ Current validation snapshot from this branch:
 36. Add full unit tests (currently zero tests for this contract).
 37. Add adversarial tests for malicious carbon asset contract responses.
 38. Add reentrancy-safety review for external invocation sequencing.
-39. Add canonical reason string limits and sanitization for reporting fields.
 40. Add deployment-time handshake test proving round-trip retire -> burn -> record correctness.
 
 ## Buffer Pool (20 issues)
@@ -60,7 +58,6 @@ Current validation snapshot from this branch:
 
 49. Add replacement eligibility checks for `target_invalidated_token` before withdrawal.
 50. Add explicit mapping between replacement token and invalidated token for traceability.
-51. Add event for governance parameter changes (rate and governance address updates).
 52. Add query for all custody records with pagination.
 53. Add query for project-level reserve balances and exposure metrics.
 54. Add reserve policy versioning to track parameter evolution over time.
@@ -74,7 +71,6 @@ Current validation snapshot from this branch:
 
 
 62. Move critical config keys to instance storage where appropriate for lower rent pressure.
-63. Add metadata schema validation for `name`, `version`, and `registry_link` fields.
 66. Add revocation/suspension status field for methodology tokens.
 67. Add explicit historical validity checks rather than current-authority-only evaluation.
 68. Add authority validity windows (start/end timestamps).
@@ -99,7 +95,6 @@ Current validation snapshot from this branch:
 91. Add pagination for active rule IDs and filtered rule retrieval.
 92. Add optimization for large rule sets (indexed match keys instead of linear scan).
 93. Add explicit fail-open/fail-closed policy switch for integration outages.
-94. Add approval key generation standard and nonce/collision controls.
 95. Add cleanup and TTL extension strategy for pending approvals.
 96. Add tests for `record_authorization` expiry boundary conditions.
 97. Add tests for no-matching-rule policy behavior under production config.
@@ -112,7 +107,6 @@ Current validation snapshot from this branch:
 
 106. Add explicit uniqueness strategy for `tag_id` namespace (global vs token-scoped).
 107. Add immutable revocation status flag instead of removing links only.
-109. Add attachment event emission for each new tax attribute link.
 110. Add query to retrieve attribute by `tag_id` directly.
 111. Add pagination for token attribute lists.
 112. Add issuer list bounds and pagination for `AllIssuers`.
@@ -134,7 +128,6 @@ Current validation snapshot from this branch:
 132. Add filtered query support (time range, event type prefix, entity prefix).
 133. Add event for emitter authorization/revocation actions.
 134. Add governance controls for emergency emitter freeze.
-135. Add replay protection if authorized emitters resubmit identical payloads.
 136. Add compatibility schema for external SIEM/audit export pipelines.
 137. Add benchmark tests for high-volume event insertion.
 138. Add fuzz tests for index consistency across all query methods.
@@ -152,7 +145,6 @@ Current validation snapshot from this branch:
 150. Add pagination endpoint for projects by anchorer retrieval.
 
 152. Add TTL extension policy for project owner and history state.
-153. Add batch size upper bound to prevent resource exhaustion.
 155. Add tests for unauthorized registration/transfer paths.
 156. Add tests for large history retrieval and pagination stability.
 157. Add tests for duplicate project IDs across case variants.
@@ -168,7 +160,6 @@ Current validation snapshot from this branch:
 169. Add emergency epoch freeze for compromised relayer scenarios.
 170. Add cross-check that retired credits cannot be reactivated by future roots.
 171. Add retention/TTL strategy for `MerkleRoot`, minted, and retired flags.
-172. Add pagination/query methods for bridged credits by epoch.
 173. Add events for failed proof attempts (optional rate-limited telemetry).
 
 175. Add fuzz tests for hash ordering and proof validation edge cases.
@@ -184,7 +175,6 @@ Current validation snapshot from this branch:
 182. Add unit/integration tests (currently zero tests for this contract).
 184. Integrate with NFT-style transfer interface if required by `carbon_asset` ownership model.
 185. Add explicit ownership pre-check before lock transfer call.
-186. Add bounded batch size for `batch_release` to avoid budget exhaustion.
 187. Add pagination for `get_all_locked` and `get_tokens_locked_until`.
 188. Add reverse index by owner for efficient owner-based lock queries.
 

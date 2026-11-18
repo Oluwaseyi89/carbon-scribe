@@ -78,7 +78,6 @@
 ### 🟠 Minting & Tokenization
 
 
-48. **Replace placeholder owner Stellar address in minting** — A literal comment "placeholder address for demonstration" is used as the token recipient instead of the project's registered Stellar wallet address.
 
 49. **Replace placeholder GeoHash in minting metadata** — The carbon asset GeoHash is a zero-value byte array rather than a hash of the project's actual registered boundary polygon.
 
@@ -88,7 +87,6 @@
 
 ### 🟠 Stellar / Soroban Integration
 
-52. **Switch minting contract RPC URL from testnet to mainnet** — `defaultSorobanRPCURL` in `minting/service.go` points to `soroban-testnet.stellar.org`, which will mint to the wrong network in production.
 
 53. **Switch methodology contract RPC URL from testnet to mainnet** — `defaultSorobanRPCURL` in `methodology/contract_client.go` also points to testnet, causing live methodologies to be registered on the wrong Stellar network.
 
@@ -103,9 +101,7 @@
 
 ### 🟠 Integration Module
 
-58. **Encrypt integration credentials before database persistence** — `RegisterConnection` has an inline comment acknowledging credentials are saved plaintext; field-level encryption must be applied.
 
-59. **Implement real outbound connectivity test for each provider** — `TestConnection` simulates success with a hardcoded 45 ms dummy latency value instead of making an actual network request to the provider.
 
 61. **Add HMAC-SHA256 signature validation for incoming webhooks** — No signature header is verified on inbound webhook payloads, allowing any external party to forge platform events.
 
@@ -158,11 +154,9 @@
 
 ### 🟠 Security Hardening
 
-81. **Enforce maximum request body size** — No `http.MaxBytesReader` or Gin body limit is set, enabling denial-of-service through arbitrarily large request payloads.
 
 83. **Add security response headers middleware** — No `Content-Security-Policy`, `X-Frame-Options`, `X-Content-Type-Options`, or `Strict-Transport-Security` headers are set on any response.
 
-84. **Restrict CORS allowed origins from environment config** — The CORS middleware uses a wildcard origin allowlist; production should restrict to known frontend domains from configuration.
 
 ---
 
@@ -357,7 +351,6 @@
 ### 🔴 Stellar / Blockchain UI Wiring
 
 
-20. **Add Stellar address format validation to wallet fields** — Any text is accepted in wallet address inputs without validating that it is a valid Stellar public key (`G...` format, 56 characters).
 
 ---
 
@@ -375,7 +368,6 @@
 ### 🟠 API Client Issues
 
 
-32. **Add Authorization header to `integration.api.ts` fetch calls** — The integration API similarly uses raw `fetch` without the auth header, leaving all integration CRUD endpoints unauthenticated from the frontend.
 
 
 34. **Deduplicate concurrent identical API requests** — Multiple components mounting simultaneously issue the same API call without deduplication, creating redundant network traffic.
@@ -389,7 +381,6 @@
 
 39. **Add password strength indicator to registration form** — The registration form accepts passwords of any length with no visual strength meter or minimum complexity feedback.
 
-40. **Build forgot-password and reset-password pages** — No `/forgot-password` or `/reset-password` routes or page components exist in the application.
 
 41. **Add MFA setup and entry flow to auth pages** — No TOTP or SMS multi-factor authentication prompt exists in the login or security settings flow.
 
@@ -441,7 +432,6 @@
 
 67. **Add forward sale contract PDF download button** — The `ForwardSale` component shows the contract hash but provides no button to download the actual PDF contract document.
 
-68. **Populate buyer dropdown in `ForwardSale` from team members API** — The buyer ID field is a free-text input instead of a dropdown populated from `fetchMembers` in the collaboration API.
 
 ---
 
@@ -501,7 +491,6 @@
 
 91. **Add verification status section to project detail page** — The project detail page has no section for credit verification status, audit results, or verification document links.
 
-92. **Debounce project filter input to avoid per-keystroke API calls** — The filter input in the projects list triggers a full API refetch on every character typed without debounce.
 
 93. **Add multi-select and bulk actions to projects list** — No multi-select checkbox or bulk archive/export action exists in the projects list page.
 

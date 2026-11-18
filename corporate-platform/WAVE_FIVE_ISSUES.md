@@ -6,8 +6,6 @@ The items below are intended as real production-readiness issues from the curren
 
 ## Frontend App: 150 Issues
 
-8. FE-008: Align default frontend API base URL with backend local port conventions
-   Reconcile the frontend fallback API URL with the backend's documented default port so local environments do not silently point to the wrong service.
 
 
 
@@ -37,8 +35,6 @@ The items below are intended as real production-readiness issues from the curren
 30. FE-030: Add command palette or quick action launcher
    Provide fast access to high-frequency workflows like retire credits, upload documents, create reports, and manage team actions.
 
-31. FE-031: Add unsaved-changes guard for form-heavy workflows
-   Prevent accidental data loss when users navigate away from compliance, settings, or report forms with modified values.
 
 32. FE-032: Add autosave support for long compliance and reporting forms
    Persist draft work locally or server-side so users can recover progress after session interruption.
@@ -88,8 +84,6 @@ The items below are intended as real production-readiness issues from the curren
 50. FE-050: Add PDF export consistency checks for frontend-generated report requests
    Validate request parameters before sending export jobs so users do not submit incomplete or contradictory reporting payloads.
 
-51. FE-051: Add frontend safeguards around destructive document deletion
-   Require clear confirmation and recovery guidance before unpinning or deleting IPFS-linked artifacts.
 
 
 55. FE-055: Add integrity verification status surfacing for IPFS documents
@@ -184,8 +178,6 @@ The items below are intended as real production-readiness issues from the curren
 92. FE-092: Add auction reconnection and state resync behavior
    Refresh bid status and winner state after reconnect so stale client state does not mislead active bidders.
 
-93. FE-093: Add bid confirmation and anti-fat-finger checks
-   Require a clear review step for large bids to reduce accidental overbidding in time-sensitive auctions.
 
 94. FE-094: Add handling for outbid and reserve-not-met states
    Provide explicit UX for auction states that are common in real markets but easy to miss in a demo-oriented implementation.
@@ -247,8 +239,6 @@ The items below are intended as real production-readiness issues from the curren
 116. FE-116: Add public-route shell consistency for auth pages
    Make login, register, forgot-password, and reset-password pages share one polished unauthenticated layout rather than mixed shell behavior.
 
-118. FE-118: Add frontend rate-limit handling for auth and bid actions
-   Surface retry windows and lockouts cleanly when the backend throttles sensitive operations.
 
 
 120. FE-120: Add secure handling for report and certificate downloads
@@ -371,8 +361,6 @@ The items below are intended as real production-readiness issues from the curren
    Update operational docs so contributors and deployers do not copy development-only settings into shared environments.
 
 
-30. BE-030: Add idempotency keys for order checkout and payment-adjacent flows
-   Prevent duplicated orders or downstream processing when clients repeat uncertain purchase operations.
 
 
 35. BE-035: Add OpenTelemetry or equivalent distributed tracing
@@ -505,8 +493,6 @@ The items below are intended as real production-readiness issues from the curren
 87. BE-087: Add password policy centralization and enforcement tests
    Ensure registration, reset, and seed flows all share the same password standards instead of drifting by endpoint.
 
-88. BE-088: Add stricter password-reset token lifecycle controls
-   Enforce single use, expiry, and invalidation semantics so reset links cannot be replayed after successful use.
 
 89. BE-089: Add auth abuse detection signals and alerts
    Monitor repeated failed logins, suspicious refresh activity, and tenant bypass attempts for incident response.
@@ -562,8 +548,6 @@ The items below are intended as real production-readiness issues from the curren
 110. BE-110: Add procurement-to-retirement traceability endpoint
    Expose one auditable path from order to wallet transfer to retirement to support enterprise reporting and dispute resolution.
 
-111. BE-111: Add pricing and auction integrity checks under concurrency
-   Protect bid acceptance and closing logic from race conditions near auction end times.
 
 112. BE-112: Add clock synchronization and canonical timing for auction closure
    Base bidding windows on a stable server-side clock so participants are not advantaged or penalized by client or node drift.
@@ -571,14 +555,10 @@ The items below are intended as real production-readiness issues from the curren
 113. BE-113: Add reserve-price and winner-state invariants to auction tests
    Prove the auction engine handles edge cases like no bids, tied bids, or late submissions consistently.
 
-114. BE-114: Add payment and order settlement strategy for auction wins
-   Formalize what happens between bid acceptance and finalized ownership transfer so auction outcomes are not operationally ambiguous.
 
 115. BE-115: Add portfolio snapshot materialization for heavy reporting workloads
    Precompute key aggregates so enterprise dashboards do not recalculate expensive summaries on every request.
 
-117. BE-117: Add cache key namespacing by tenant and permission scope
-   Prevent accidental cross-tenant leakage through shared cache entries.
 
 119. BE-119: Add analytics data freshness metadata to responses
    Return calculation timestamps and source windows so the frontend can tell users when numbers may be delayed or partial.
@@ -602,8 +582,6 @@ The items below are intended as real production-readiness issues from the curren
 126. BE-126: Add background job scheduling isolation from request-serving nodes
    Separate cron-like workload execution from API traffic so schedule spikes do not impact interactive performance.
 
-127. BE-127: Add distributed lock strategy for scheduled retirement execution
-   Prevent the same recurring schedule from being processed twice when multiple instances are running.
 
 128. BE-128: Add retry and poison-message handling for scheduled execution failures
    Distinguish transient scheduler errors from permanently invalid schedules to avoid endless reprocessing loops.
