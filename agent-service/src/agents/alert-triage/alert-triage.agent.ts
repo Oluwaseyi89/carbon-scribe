@@ -1,7 +1,9 @@
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
+import { env } from "../../config/env.js";
 import { anthropic, DEFAULT_MODEL } from "../../llm/client.js";
 import { classifyAnthropicError, ErrorCategory } from "../../llm/errors.js";
+import { runWithTokenBudget } from "../../llm/budget.js";
 import {
   auditLog,
   truncateToolOutput,
@@ -10,40 +12,39 @@ import {
   ALERT_TRIAGE_ACTION_TYPES,
   checkApproval,
 } from "../../shared/guardrails/approval-gate.js";
+import { assertCitationsForStatus } from "../../shared/guardrails/citation-policy.js";
+import { logger } from "../../shared/logging/logger.js";
 import type {
   AgentCitation,
   AgentRunRequest,
   AgentRunResult,
 } from "../../shared/types/agent.types.js";
+import { AgentCitationSchema } from "../../shared/types/agent.types.js";
 import { alertTriageTools } from "./alert-triage.tools.js";
 
 const SYSTEM_PROMPT = `You are the alert-triage agent for CarbonScribe's project monitoring pipeline.
 Given a candidate deforestation/anomaly alert, correlate satellite NDVI data, IoT sensor
 readings, and weather context to decide whether this is a genuine event, seasonal variation,
-or a sensor fault. Only recommend escalating to project-portal's notification pipeline when
-the correlated evidence supports it — the goal is cutting false-positive alert fatigue, not
-adding a second alarm on top of the existing rule-based one.`;
+or a sensor fault. Return one of four verdicts:
+- "escalate": a genuine event with corroborating evidence worth notifying about
+- "suppress": seasonal variation or benign environmental change, no action needed
+- "sensor-fault": the alert is due to unreliable sensor data or hardware issues
+- "needs-more-data": insufficient data to make a confident determination
+
+Only recommend escalating to project-portal's notification pipeline when the correlated
+evidence supports it — the goal is cutting false-positive alert fatigue, not adding a
+second alarm on top of the existing rule-based one.`;
 
 // Forces the final turn into machine-readable JSON so the triage decision
 // is an explicit verdict the caller can branch on, not prose the caller
 // has to re-parse.
 const AlertTriageOutputSchema = z.object({
-  verdict: z.enum(["escalate", "suppress", "needs-more-data"]),
+  verdict: z.enum(["escalate", "suppress", "needs-more-data", "sensor-fault"]),
   reasoning: z.string(),
-  citations: z.array(
-    z.object({
-      source: z.string(),
-      reference: z.string(),
-    }),
-  ),
+  citations: z.array(AgentCitationSchema),
 });
 
 const outputFormat = betaZodOutputFormat(AlertTriageOutputSchema);
-
-// Bounds retries against a still-unimplemented get_monitoring_signals tool
-// (tracked separately) so a persistently failing tool call can't loop
-// forever.
-const MAX_ITERATIONS = 8;
 
 interface ToolCallRecord {
   name: string;
@@ -57,7 +58,7 @@ export async function runAlertTriageAgent(
   const runner = anthropic.beta.messages.toolRunner({
     model: DEFAULT_MODEL,
     max_tokens: 16000,
-    max_iterations: MAX_ITERATIONS,
+    max_iterations: env.agentMaxIterations,
     system: SYSTEM_PROMPT,
     tools: alertTriageTools,
     output_config: { format: outputFormat },
@@ -104,23 +105,44 @@ export async function runAlertTriageAgent(
     return calls;
   }
 
-  let finalMessage: Awaited<typeof runner>;
-  try {
-    finalMessage = await runner;
-  } catch (err) {
-    const classified = classifyAnthropicError(err, "Alert-triage agent");
-    return failRun(req, extractToolCalls(), classified.message, classified);
+  const budgetResult = await runWithTokenBudget(runner, {
+    maxTokensPerRun: env.agentMaxTokensPerRun,
+  });
+  const { message: finalMessage, cumulativeTokens } = budgetResult;
+
+  if (budgetResult.error) {
+    const classified = classifyAnthropicError(
+      budgetResult.error,
+      "Alert-triage agent",
+    );
+    return failRun(
+      req,
+      extractToolCalls(),
+      classified.message,
+      cumulativeTokens,
+      classified,
+    );
+  }
+
+  if (budgetResult.budgetExceeded) {
+    return failRun(
+      req,
+      extractToolCalls(),
+      `Alert-triage agent aborted after exceeding its token budget (used ${cumulativeTokens} of ${env.agentMaxTokensPerRun} tokens).`,
+      cumulativeTokens,
+    );
   }
 
   const toolCalls = extractToolCalls();
 
   // Refusal-terminated turns may cut a tool_use off mid-input (see
   // BetaToolRunner), so there is no safe partial result to salvage here.
-  if (finalMessage.stop_reason === "refusal") {
+  if (!finalMessage || finalMessage.stop_reason === "refusal") {
     return failRun(
       req,
       toolCalls,
       "Anthropic declined to complete this alert-triage request.",
+      cumulativeTokens,
     );
   }
 
@@ -137,6 +159,7 @@ export async function runAlertTriageAgent(
       req,
       toolCalls,
       "Alert-triage agent finished without producing a text response.",
+      cumulativeTokens,
     );
   }
 
@@ -150,14 +173,15 @@ export async function runAlertTriageAgent(
       `Alert-triage agent returned output that could not be parsed: ${
         err instanceof Error ? err.message : String(err)
       }`,
+      cumulativeTokens,
     );
   }
 
   // An escalate verdict feeds project-portal's notification pipeline —
   // that's consequential enough to require human sign-off, so it comes
   // back as "needs-approval" rather than a final "drafted" result. A
-  // suppress or needs-more-data verdict doesn't trigger anything on its
-  // own, so "drafted" is sufficient there. The verdict-to-action-type
+  // suppress, needs-more-data, or sensor-fault verdict doesn't trigger
+  // anything on its own, so "drafted" is sufficient there. The verdict-to-action-type
   // mapping and the actual approval decision both live in checkApproval,
   // not here.
   const actionType: string =
@@ -165,12 +189,34 @@ export async function runAlertTriageAgent(
       ? ALERT_TRIAGE_ACTION_TYPES.ESCALATE
       : parsed.verdict === "suppress"
         ? ALERT_TRIAGE_ACTION_TYPES.SUPPRESS
-        : ALERT_TRIAGE_ACTION_TYPES.NEEDS_MORE_DATA;
+        : parsed.verdict === "sensor-fault"
+          ? ALERT_TRIAGE_ACTION_TYPES.SENSOR_FAULT
+          : ALERT_TRIAGE_ACTION_TYPES.NEEDS_MORE_DATA;
   const decision = checkApproval({
     actionType,
     payload: { verdict: parsed.verdict, reasoning: parsed.reasoning },
   });
   const status = decision === "auto-approved" ? "drafted" : "needs-approval";
+  const citations: AgentCitation[] = parsed.citations;
+
+  // Only an escalate verdict feeds a real downstream action (project-portal's
+  // notification pipeline) and so is the only one required to cite the
+  // evidence it's grounded in — suppress/needs-more-data/sensor-fault are
+  // "nothing happens" dispositions where the reasoning text itself is the
+  // record, the same way an empty shortlist or zero drafted sections is
+  // elsewhere in this service (#705).
+  try {
+    assertCitationsForStatus(status, citations, {
+      allowEmpty: parsed.verdict !== "escalate",
+    });
+  } catch (err) {
+    return failRun(
+      req,
+      toolCalls,
+      err instanceof Error ? err.message : String(err),
+      cumulativeTokens,
+    );
+  }
 
   await auditLog.record({
     timestamp: new Date().toISOString(),
@@ -180,8 +226,15 @@ export async function runAlertTriageAgent(
     toolCalls,
     status,
   });
-
-  const citations: AgentCitation[] = parsed.citations;
+  logger.info(
+    {
+      agent: "alert-triage",
+      requestId: req.requestId,
+      status,
+      cumulativeTokens,
+    },
+    "agent run token usage",
+  );
 
   return {
     agent: "alert-triage",
@@ -199,6 +252,7 @@ async function failRun(
   req: AgentRunRequest,
   toolCalls: ToolCallRecord[],
   message: string,
+  cumulativeTokens: number,
   errorInfo?: { category: ErrorCategory; retryable: boolean },
 ): Promise<AgentRunResult> {
   await auditLog.record({
@@ -209,6 +263,15 @@ async function failRun(
     toolCalls,
     status: "failed",
   });
+  logger.info(
+    {
+      agent: "alert-triage",
+      requestId: req.requestId,
+      status: "failed",
+      cumulativeTokens,
+    },
+    "agent run token usage",
+  );
 
   return {
     agent: "alert-triage",

@@ -21,26 +21,52 @@ vi.mock("../../llm/client.js", () => ({
   DEFAULT_MODEL: "claude-opus-5",
 }));
 
+// A small, deterministic token budget so a budget-exceeded test doesn't
+// need unrealistically large usage figures to trip it (#701). Iteration
+// count is left at the real default since no test here relies on
+// exhausting it.
+vi.mock("../../config/env.js", () => ({
+  env: { agentMaxIterations: 8, agentMaxTokensPerRun: 1000 },
+}));
+
 const { runPddDraftAgent } = await import("./pdd-draft.agent.js");
 
+interface FakeTurn {
+  stop_reason: string;
+  content: unknown[];
+  usage?: { input_tokens: number; output_tokens: number };
+}
+
 interface FakeRunnerOptions {
-  finalMessage?: { stop_reason: string; content: unknown[] };
+  /** A single-turn run (the common case in these tests). */
+  finalMessage?: FakeTurn;
+  /** A multi-turn run, for exercising cumulative-usage tracking across
+   *  turns. Ignored if finalMessage is set. */
+  turns?: FakeTurn[];
   error?: unknown;
   messages?: unknown[];
 }
 
-function fakeRunner({ finalMessage, error, messages = [] }: FakeRunnerOptions) {
+// The real BetaToolRunner is both directly awaitable and async-iterable
+// (runWithTokenBudget drives it via `for await`, matching how the real
+// runner is consumed in pdd-draft.agent.ts) — this fake only needs to
+// support the latter, since that's the only way the agent now consumes it.
+function fakeRunner({
+  finalMessage,
+  turns,
+  error,
+  messages = [],
+}: FakeRunnerOptions) {
+  const yieldedTurns = turns ?? (finalMessage ? [finalMessage] : []);
   return {
     params: { messages },
-    then(
-      onFulfilled?: ((value: unknown) => unknown) | null,
-      onRejected?: ((reason: unknown) => unknown) | null,
-    ) {
-      const base =
-        error !== undefined
-          ? Promise.reject(error)
-          : Promise.resolve(finalMessage);
-      return base.then(onFulfilled ?? undefined, onRejected ?? undefined);
+    async *[Symbol.asyncIterator]() {
+      for (const turn of yieldedTurns) {
+        yield turn;
+      }
+      if (error !== undefined) {
+        throw error;
+      }
     },
   };
 }
@@ -146,6 +172,143 @@ describe("runPddDraftAgent", () => {
         ],
       }),
     );
+  });
+
+  it("keeps a section whose numeric claim is cited by a tool-call-tied citation", async () => {
+    const output = {
+      methodology: "agroforestry",
+      sections: [
+        {
+          name: "Baseline Carbon Stock",
+          content: "The baseline estimates 1,200 tCO2e across 150 ha.",
+        },
+      ],
+      incompleteSections: [],
+      citations: [{ source: "methodology-registry", reference: "AGRO-01" }],
+    };
+    const assistantToolUseMessage = {
+      role: "assistant",
+      content: [
+        {
+          type: "tool_use",
+          id: "call_1",
+          name: "match_methodology",
+          input: { activityType: "agroforestry", country: "KE" },
+        },
+      ],
+    };
+    const toolResultMessage = {
+      role: "user",
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: "call_1",
+          content:
+            '{"matched":true,"methodology":"agroforestry","methodologyId":"AGRO-01"}',
+        },
+      ],
+    };
+
+    toolRunnerMock.mockReturnValue(
+      fakeRunner({
+        finalMessage: {
+          stop_reason: "end_turn",
+          content: [{ type: "text", text: JSON.stringify(output) }],
+        },
+        messages: [assistantToolUseMessage, toolResultMessage],
+      }),
+    );
+
+    const result = await runPddDraftAgent({
+      requestId: "req-numeric-cited",
+      requestedBy: "user-1",
+      input: { activityType: "agroforestry" },
+    });
+
+    expect(result.status).toBe("drafted");
+    expect(result.output).toEqual({
+      methodology: output.methodology,
+      sections: output.sections,
+      incompleteSections: [],
+    });
+  });
+
+  it("reclassifies a section with an uncited numeric claim into incompleteSections", async () => {
+    const output = {
+      methodology: "agroforestry",
+      sections: [
+        {
+          name: "Baseline Carbon Stock",
+          content: "The baseline estimates 1,200 tCO2e across 150 ha.",
+        },
+      ],
+      incompleteSections: [],
+      citations: [],
+    };
+
+    toolRunnerMock.mockReturnValue(
+      fakeRunner({
+        finalMessage: {
+          stop_reason: "end_turn",
+          content: [{ type: "text", text: JSON.stringify(output) }],
+        },
+      }),
+    );
+
+    const result = await runPddDraftAgent({
+      requestId: "req-numeric-uncited",
+      requestedBy: "user-1",
+      input: { activityType: "agroforestry" },
+    });
+
+    expect(result.status).toBe("drafted");
+    expect(result.output).toEqual({
+      methodology: output.methodology,
+      sections: [],
+      incompleteSections: [
+        {
+          name: "Baseline Carbon Stock",
+          reason: expect.stringMatching(/ungrounded numeric claim/i),
+        },
+      ],
+    });
+  });
+
+  it("leaves a section without numeric claims untouched by the grounding guardrail", async () => {
+    const output = {
+      methodology: "agroforestry",
+      sections: [
+        {
+          name: "Project Description",
+          content:
+            "The project description covers community engagement and nursery operations.",
+        },
+      ],
+      incompleteSections: [],
+      citations: [{ source: "methodology-registry", reference: "AGRO-01" }],
+    };
+
+    toolRunnerMock.mockReturnValue(
+      fakeRunner({
+        finalMessage: {
+          stop_reason: "end_turn",
+          content: [{ type: "text", text: JSON.stringify(output) }],
+        },
+      }),
+    );
+
+    const result = await runPddDraftAgent({
+      requestId: "req-numeric-none",
+      requestedBy: "user-1",
+      input: { activityType: "agroforestry" },
+    });
+
+    expect(result.status).toBe("drafted");
+    expect(result.output).toEqual({
+      methodology: output.methodology,
+      sections: output.sections,
+      incompleteSections: [],
+    });
   });
 
   it("returns a failed result distinguishing an Anthropic API failure, and records a failed audit entry", async () => {
@@ -256,5 +419,131 @@ describe("runPddDraftAgent", () => {
 
     expect(result.status).toBe("failed");
     expect((result.output as { error: string }).error).toContain("declined");
+  });
+
+  it("aborts a run that exceeds its token budget, returning failed before consuming further turns", async () => {
+    let turnsProduced = 0;
+    const turns: FakeTurn[] = [
+      {
+        stop_reason: "tool_use",
+        content: [],
+        usage: { input_tokens: 600, output_tokens: 200 },
+      },
+      {
+        stop_reason: "tool_use",
+        content: [],
+        usage: { input_tokens: 150, output_tokens: 100 },
+      },
+      // Would otherwise complete the run successfully; must never be reached.
+      {
+        stop_reason: "end_turn",
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              sections: [],
+              incompleteSections: [],
+              citations: [],
+            }),
+          },
+        ],
+        usage: { input_tokens: 10, output_tokens: 10 },
+      },
+    ];
+
+    toolRunnerMock.mockReturnValue({
+      params: { messages: [] },
+      async *[Symbol.asyncIterator]() {
+        for (const turn of turns) {
+          turnsProduced++;
+          yield turn;
+        }
+      },
+    });
+
+    const result = await runPddDraftAgent({
+      requestId: "req-budget",
+      requestedBy: "user-1",
+      input: {},
+    });
+
+    expect(result.status).toBe("failed");
+    expect((result.output as { error: string }).error).toContain(
+      "token budget",
+    );
+    expect(turnsProduced).toBe(2);
+    expect(auditRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: "pdd-draft", status: "failed" }),
+    );
+  });
+
+  // #705: a shared guardrail now rejects a drafted/needs-approval result
+  // with no citations, except where the agent's own output shows there's
+  // nothing substantive to cite in the first place.
+  describe("citation requirement (#705)", () => {
+    it("returns failed, not drafted, for a non-empty sections array with zero citations", async () => {
+      toolRunnerMock.mockReturnValue(
+        fakeRunner({
+          finalMessage: {
+            stop_reason: "end_turn",
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  sections: [{ name: "Project Description", content: "..." }],
+                  incompleteSections: [],
+                  citations: [],
+                }),
+              },
+            ],
+          },
+        }),
+      );
+
+      const result = await runPddDraftAgent({
+        requestId: "req-uncited",
+        requestedBy: "user-1",
+        input: {},
+      });
+
+      expect(result.status).toBe("failed");
+      expect((result.output as { error: string }).error).toContain(
+        "no citations",
+      );
+    });
+
+    it("does not reject zero drafted sections (everything flagged incomplete) for having zero citations", async () => {
+      toolRunnerMock.mockReturnValue(
+        fakeRunner({
+          finalMessage: {
+            stop_reason: "end_turn",
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  sections: [],
+                  incompleteSections: [
+                    {
+                      name: "Project Description",
+                      reason: "No land survey provided.",
+                    },
+                  ],
+                  citations: [],
+                }),
+              },
+            ],
+          },
+        }),
+      );
+
+      const result = await runPddDraftAgent({
+        requestId: "req-all-incomplete",
+        requestedBy: "user-1",
+        input: {},
+      });
+
+      expect(result.status).toBe("drafted");
+      expect(result.citations).toEqual([]);
+    });
   });
 });
