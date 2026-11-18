@@ -142,7 +142,6 @@ Entries already filed as GitHub issues (labeled `agent-service`) are removed fro
 141. **Add a lockfile-drift check to CI** — Fail the build if `package-lock.json` is out of sync with `package.json`.
 142. **Add Prettier formatting check as a separate CI step** — Currently folded into lint; consider splitting so formatting failures are distinguishable from rule violations.
 143. **Add a bundle-size or cold-start-time check** — Track agent-service's Node startup time so it doesn't regress as dependencies grow.
-144. **Add Dependabot configuration for agent-service** — Keep `@anthropic-ai/sdk`, `express`, and other dependencies patched automatically.
 
 ## Docs & Onboarding (145–150)
 

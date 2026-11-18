@@ -69,8 +69,6 @@ The items below are intended as real production-readiness issues from the curren
 44. FE-044: Add server-driven sorting support in list-heavy modules
    Avoid sorting large datasets entirely in the client so production performance remains stable as records grow.
 
-45. FE-045: Add filter state synchronization with URL search params
-   Preserve marketplace, analytics, and reporting filters in the URL so deep links and browser navigation behave predictably.
 
 46. FE-046: Add reusable date-range presets with timezone awareness
    Make analytics and compliance ranges consistent across geographies so enterprises do not misread period boundaries.
@@ -348,8 +346,6 @@ The items below are intended as real production-readiness issues from the curren
    Provide an explicit recovery path when prior certificate uploads were stored with fallback or invalid storage metadata.
 
 
-20. BE-020: Add explicit placeholder-secret detection across config
-   Reject values like demo passwords, mock keys, and local bypass tokens during deployment validation.
 
 21. BE-021: Add configuration checksum and provenance logging at boot
    Emit sanitized config fingerprints so operators can verify what runtime profile is actually active in each environment.
@@ -369,17 +365,11 @@ The items below are intended as real production-readiness issues from the curren
 36. BE-036: Add Prometheus-compatible metrics endpoint and dashboards
    Export service health, queue depth, DB latency, upload success rates, and chain interaction metrics for runtime visibility.
 
-38. BE-038: Separate readiness from liveness probes
-   Keep the service restart-safe under transient dependency failure while still preventing load balancers from routing to an unready instance.
 
 39. BE-039: Add graceful shutdown coordination for running jobs and consumers
    Drain active Kafka consumers, scheduled tasks, and long-running uploads before process termination to avoid inconsistent state.
 
-40. BE-040: Add request logging redaction rules for secrets and tokens
-   Ensure JWTs, API keys, passwords, and internal override tokens never leak to logs or tracing payloads.
 
-41. BE-041: Replace Kafka disabled-mode throws with a graceful no-op or outbox strategy
-   Prevent non-production or degraded environments from crashing async workflows simply because brokers are unavailable.
 
 
 43. BE-043: Add event replay tooling for missed Kafka publications

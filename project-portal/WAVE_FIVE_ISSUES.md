@@ -103,7 +103,6 @@
 
 
 
-61. **Add HMAC-SHA256 signature validation for incoming webhooks** — No signature header is verified on inbound webhook payloads, allowing any external party to forge platform events.
 
 
 ---
@@ -242,7 +241,6 @@
 
 121. **Refactor minting service to inject project repository instead of direct DB query** — Minting directly queries the database for project data to avoid circular dependency, creating an implicit dependency that bypasses the service layer.
 
-122. **Fix concurrent map write in mock methodology contract client** — The mock client uses an unsynchronized `map[int]MethodologyMeta` that will cause a data race under concurrent test execution.
 
 123. **Standardize error wrapping with `%w` across all packages** — Dozens of `fmt.Errorf` calls across service layers omit `%w`, breaking `errors.Is` and `errors.As` unwrapping for callers.
 
@@ -397,7 +395,6 @@
 
 48. **Wire live service data to `ComponentStatusGrid`** — The grid renders placeholder tiles without calling `fetchServicesApi` or binding to the `services` slice state.
 
-49. **Wire live alert count to `ActiveAlertsWidget`** — The widget shows a hardcoded zero count instead of the `.length` of the `alerts` array from the health store.
 
 50. **Populate `AlertDetailModal` with alert data from health store** — The modal renders a generic container without populating any fields from the selected `SystemAlert` object.
 
@@ -453,7 +450,6 @@
 
 ### 🟠 Settings Components Wiring
 
-76. **Add confirmation dialog before API key revocation in `APIKeysTab`** — The revoke button deletes an API key immediately without presenting any confirmation prompt to the user.
 
 77. **Embed Stripe Elements in `BillingTab` for payment method updates** — The billing tab shows plan information and a "Update Payment Method" button, but no Stripe payment form is embedded.
 
@@ -509,7 +505,6 @@
 
 100. **Add upload progress bar to `ResourceUploader`** — The uploader shows a loading spinner but no percentage progress indicator during file transfer.
 
-101. **Restrict upload file types in `ResourceUploader`** — The file input accepts any MIME type including executables; no `accept` attribute or client-side validation restricts type.
 
 102. **Show real-time typing indicator in `CommentForm`** — No typing indicator is shown to other team members when a user is composing a comment.
 
