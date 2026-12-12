@@ -31,6 +31,12 @@ pub enum DataKey {
     MintedCredit(String),
     /// Whether a registry credit has been retired (registry_credit_id -> bool)
     RetiredCredit(String),
+    /// Mint metadata for a registry credit ID.
+    BridgedCredit(String),
+    /// The number of credits indexed for an epoch.
+    EpochCreditCount(u64),
+    /// A bounded page of registry credit IDs for an epoch.
+    EpochCreditIndex(u64, u32),
 }
 
 /// Credit status enum for leaf node construction
@@ -39,6 +45,18 @@ pub enum DataKey {
 pub enum CreditStatus {
     Available,
     Retired,
+}
+
+/// On-chain details for a credit minted from an epoch's Merkle root.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BridgedCredit {
+    pub registry_credit_id: String,
+    pub token_id: u32,
+    pub epoch_id: u64,
+    pub minted_at: u64,
+    pub leaf_index: u64,
+    pub retired: bool,
 }
 
 /// Event emitted when a credit is bridged
@@ -133,6 +151,10 @@ pub enum MerkleBridgeError {
 }
 
 const DEFAULT_CHALLENGE_PERIOD: u64 = 3600;
+const EPOCH_INDEX_PAGE_SIZE: u32 = 100;
+const MAX_EPOCH_CREDITS_PAGE_LIMIT: u32 = 50;
+const PERSISTENT_TTL_BUMP_AMOUNT: u32 = 30 * 17_280;
+const PERSISTENT_TTL_THRESHOLD: u32 = PERSISTENT_TTL_BUMP_AMOUNT - 17_280;
 
 // ============ registry_credit_id Validation ============
 
@@ -484,6 +506,10 @@ impl MerkleBridge {
     ) -> Result<u32, MerkleBridgeError> {
         caller.require_auth();
 
+        // Require carbon asset contract to be configured before mint_wrapped execution (#737).
+        // Checked immediately after auth before any validation, root lookup, or state modification.
+        let carbon_asset_contract = Self::get_carbon_asset_contract(env.clone())?;
+
         // Validate registry_credit_id length and charset before any state access
         validate_registry_credit_id(&registry_credit_id)?;
 
@@ -525,16 +551,34 @@ impl MerkleBridge {
             return Err(MerkleBridgeError::InvalidProof);
         }
 
-        // Mark credit as minted
+        // Mint the real, canonical token on the configured CarbonAsset
+        // contract (#521, #737). This replaces the old local-only NextTokenId
+        // counter, whose value never corresponded to any real, mintable
+        // token on carbon_asset.
+        let token_id =
+            Self::mint_on_carbon_asset(&env, &carbon_asset_contract, &registry_credit_id, &caller)?;
+
+        // Mark credit as minted only after successful cross-contract mint on CarbonAsset (#737).
+        // If the cross-contract mint call fails, execution aborts with MintFailed without
+        // writing MintedCredit, ensuring is_credit_minted never returns true for a credit that
+        // was not actually minted on CarbonAsset.
         env.storage()
             .persistent()
             .set(&DataKey::MintedCredit(registry_credit_id.clone()), &true);
 
-        // Mint the real, canonical token on the configured CarbonAsset
-        // contract (#521). This replaces the old local-only NextTokenId
-        // counter, whose value never corresponded to any real, mintable
-        // token on carbon_asset.
-        let token_id = Self::mint_on_carbon_asset(&env, &registry_credit_id, &caller)?;
+        let bridged_credit = BridgedCredit {
+            registry_credit_id: registry_credit_id.clone(),
+            token_id,
+            epoch_id,
+            minted_at: env.ledger().timestamp(),
+            leaf_index,
+            retired: false,
+        };
+        let record_key = DataKey::BridgedCredit(registry_credit_id.clone());
+        env.storage().persistent().set(&record_key, &bridged_credit);
+        Self::extend_persistent_ttl(&env, &record_key);
+        Self::append_epoch_credit(&env, epoch_id, registry_credit_id.clone());
+        Self::extend_persistent_ttl(&env, &DataKey::MintedCredit(registry_credit_id.clone()));
 
         // Emit bridged event
         CreditBridgedEvent {
@@ -580,6 +624,21 @@ impl MerkleBridge {
         env.storage()
             .persistent()
             .set(&DataKey::RetiredCredit(registry_credit_id.clone()), &true);
+        let retired_key = DataKey::RetiredCredit(registry_credit_id.clone());
+        Self::extend_persistent_ttl(&env, &retired_key);
+
+        let bridged_key = DataKey::BridgedCredit(registry_credit_id.clone());
+        if let Some(mut bridged_credit) = env
+            .storage()
+            .persistent()
+            .get::<_, BridgedCredit>(&bridged_key)
+        {
+            bridged_credit.retired = true;
+            env.storage()
+                .persistent()
+                .set(&bridged_key, &bridged_credit);
+            Self::extend_persistent_ttl(&env, &bridged_key);
+        }
 
         // Emit event
         CreditRetiredEvent {
@@ -642,6 +701,77 @@ impl MerkleBridge {
         Self::is_credit_retired(&env, &registry_credit_id)
     }
 
+    /// Return the number of credits minted from a specific epoch.
+    pub fn get_epoch_credit_count(env: Env, epoch_id: u64) -> u32 {
+        let key = DataKey::EpochCreditCount(epoch_id);
+        if let Some(count) = env.storage().persistent().get(&key) {
+            Self::extend_persistent_ttl(&env, &key);
+            count
+        } else {
+            0
+        }
+    }
+
+    /// Return a bounded page of credits minted from an epoch. `limit` is capped at 50.
+    pub fn get_epoch_credits_page(
+        env: Env,
+        epoch_id: u64,
+        offset: u32,
+        limit: u32,
+    ) -> Vec<BridgedCredit> {
+        let mut credits = Vec::new(&env);
+        let count_key = DataKey::EpochCreditCount(epoch_id);
+        let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
+        if count == 0 || limit == 0 || offset >= count {
+            return credits;
+        }
+        Self::extend_persistent_ttl(&env, &count_key);
+
+        let end = offset
+            .saturating_add(limit.min(MAX_EPOCH_CREDITS_PAGE_LIMIT))
+            .min(count);
+        let mut index = offset;
+        while index < end {
+            let page_number = index / EPOCH_INDEX_PAGE_SIZE;
+            let page_start = page_number * EPOCH_INDEX_PAGE_SIZE;
+            let page_key = DataKey::EpochCreditIndex(epoch_id, page_number);
+            let page: Vec<String> = env
+                .storage()
+                .persistent()
+                .get(&page_key)
+                .unwrap_or_else(|| Vec::new(&env));
+            if page.is_empty() || index - page_start >= page.len() {
+                break;
+            }
+            Self::extend_persistent_ttl(&env, &page_key);
+            let page_end = page_start.saturating_add(page.len()).min(end);
+            while index < page_end {
+                let credit_id = page.get(index - page_start).unwrap();
+                let record_key = DataKey::BridgedCredit(credit_id.clone());
+                if let Some(mut credit) = env
+                    .storage()
+                    .persistent()
+                    .get::<_, BridgedCredit>(&record_key)
+                {
+                    credit.retired |= Self::is_credit_retired(&env, &credit_id);
+                    Self::extend_persistent_ttl(&env, &record_key);
+                    credits.push_back(credit);
+                }
+                index += 1;
+            }
+        }
+        credits
+    }
+
+    /// Look up the mint metadata for a registry credit ID.
+    pub fn get_bridged_credit(env: Env, registry_credit_id: String) -> Option<BridgedCredit> {
+        let key = DataKey::BridgedCredit(registry_credit_id.clone());
+        let mut credit: BridgedCredit = env.storage().persistent().get(&key)?;
+        credit.retired |= Self::is_credit_retired(&env, &registry_credit_id);
+        Self::extend_persistent_ttl(&env, &key);
+        Some(credit)
+    }
+
     /// Get the admin address
     pub fn get_admin(env: Env) -> Result<Address, MerkleBridgeError> {
         env.storage()
@@ -691,11 +821,11 @@ impl MerkleBridge {
     /// CarbonAsset's own compliance hook.
     fn mint_on_carbon_asset(
         env: &Env,
+        carbon_asset_contract: &Address,
         registry_credit_id: &String,
         owner: &Address,
     ) -> Result<u32, MerkleBridgeError> {
-        let carbon_asset_contract = Self::get_carbon_asset_contract(env.clone())?;
-        let client = carbon_asset::Client::new(env, &carbon_asset_contract);
+        let client = carbon_asset::Client::new(env, carbon_asset_contract);
 
         let geo_hash: BytesN<32> = env.crypto().sha256(&registry_credit_id.to_bytes()).into();
         let metadata = carbon_asset::CarbonAssetMetadata {
@@ -754,6 +884,32 @@ impl MerkleBridge {
             .persistent()
             .get(&DataKey::RetiredCredit(registry_credit_id.clone()))
             .unwrap_or(false)
+    }
+
+    fn append_epoch_credit(env: &Env, epoch_id: u64, registry_credit_id: String) {
+        let count_key = DataKey::EpochCreditCount(epoch_id);
+        let count: u32 = env.storage().persistent().get(&count_key).unwrap_or(0);
+        let page_key = DataKey::EpochCreditIndex(epoch_id, count / EPOCH_INDEX_PAGE_SIZE);
+        let mut page: Vec<String> = env
+            .storage()
+            .persistent()
+            .get(&page_key)
+            .unwrap_or_else(|| Vec::new(env));
+        page.push_back(registry_credit_id);
+        env.storage().persistent().set(&page_key, &page);
+        env.storage()
+            .persistent()
+            .set(&count_key, &count.saturating_add(1));
+        Self::extend_persistent_ttl(env, &page_key);
+        Self::extend_persistent_ttl(env, &count_key);
+    }
+
+    fn extend_persistent_ttl(env: &Env, key: &DataKey) {
+        env.storage().persistent().extend_ttl(
+            key,
+            PERSISTENT_TTL_THRESHOLD,
+            PERSISTENT_TTL_BUMP_AMOUNT,
+        );
     }
 
     /// Validate that the proof length is consistent with the leaf index
@@ -880,7 +1036,44 @@ impl MerkleBridge {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soroban_sdk::{testutils::Address as _, testutils::Ledger as _, Bytes, Env};
+    use soroban_sdk::{
+        testutils::Address as _, testutils::Events as _, testutils::Ledger as _, Bytes, Env, Map,
+        Symbol, TryFromVal, Val,
+    };
+
+    fn find_credit_bridged_event(env: &Env) -> Option<(String, u32, Address, u64)> {
+        for event in env.events().all().iter() {
+            let (_, topics, data) = event;
+            if !topics.is_empty() {
+                if let Ok(topic_sym) = Symbol::try_from_val(env, &topics.get(0).unwrap()) {
+                    if topic_sym == Symbol::new(env, "credit_bridged_event") {
+                        if let Ok(map) = Map::<Symbol, Val>::try_from_val(env, &data) {
+                            let reg_id: String = String::try_from_val(
+                                env,
+                                &map.get(Symbol::new(env, "registry_credit_id"))?,
+                            )
+                            .ok()?;
+                            let token_id: u32 = u32::try_from_val(
+                                env,
+                                &map.get(Symbol::new(env, "stellar_token_id"))?,
+                            )
+                            .ok()?;
+                            let bridged_by: Address = Address::try_from_val(
+                                env,
+                                &map.get(Symbol::new(env, "bridged_by"))?,
+                            )
+                            .ok()?;
+                            let epoch_id: u64 =
+                                u64::try_from_val(env, &map.get(Symbol::new(env, "epoch_id"))?)
+                                    .ok()?;
+                            return Some((reg_id, token_id, bridged_by, epoch_id));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
 
     fn setup_env() -> (Env, Address, Address) {
         let env = Env::default();
@@ -1135,7 +1328,7 @@ mod tests {
         assert!(client.is_minted(&registry_id));
     }
 
-    // ── Real CarbonAsset mint integration (#521) ────────────────────────────
+    // ── Real CarbonAsset mint integration (#521, #737) ──────────────────────
 
     #[test]
     fn test_mint_wrapped_mints_a_real_carbon_asset_token() {
@@ -1155,14 +1348,23 @@ mod tests {
         let proof: Vec<BytesN<32>> = Vec::new(&env);
         let token_id = client.mint_wrapped(&user, &registry_id, &proof, &0, &1);
 
+        // Capture and assert CreditBridgedEvent immediately after mint_wrapped
+        // before any subsequent contract calls clear the event buffer (#737).
+        let (event_reg_id, event_token_id, event_bridged_by, event_epoch) =
+            find_credit_bridged_event(&env).expect("CreditBridgedEvent must be emitted");
+        assert_eq!(event_reg_id, registry_id);
+        assert_eq!(event_token_id, token_id);
+        assert_eq!(event_bridged_by, user);
+        assert_eq!(event_epoch, 1);
+
         // The returned token_id, and the one in CreditBridgedEvent, must be a
         // real, owned token on the configured CarbonAsset contract — not a
         // disconnected local counter value.
         let carbon_asset_id = client.get_carbon_asset_contract();
         let carbon_asset_client = carbon_asset::Client::new(&env, &carbon_asset_id);
         assert_eq!(carbon_asset_client.owner_of(&token_id), user);
-
         assert_eq!(token_id, 1);
+        assert!(client.is_minted(&registry_id));
     }
 
     #[test]
@@ -1183,6 +1385,32 @@ mod tests {
         let user = Address::generate(&env);
         let proof: Vec<BytesN<32>> = Vec::new(&env);
         client.mint_wrapped(&user, &registry_id, &proof, &0, &1); // Should panic: CarbonAssetNotSet
+    }
+
+    #[test]
+    fn test_mint_wrapped_without_carbon_asset_rejects_and_writes_no_minted_flag() {
+        let (env, admin, updater) = setup_env();
+        let contract_id = create_contract(&env);
+        let client = MerkleBridgeClient::new(&env, &contract_id);
+
+        client.initialize(&admin, &updater);
+        // Deliberately skip wire_carbon_asset: CarbonAssetContract is unset.
+
+        let user = Address::generate(&env);
+        let proof: Vec<BytesN<32>> = Vec::new(&env);
+        let registry_id = String::from_str(&env, "VER-737-UNSET-001");
+
+        // Fails with CarbonAssetNotSet even without root/epoch setup (#737)
+        let res = client.try_mint_wrapped(&user, &registry_id, &proof, &0, &1);
+        assert_eq!(res, Err(Ok(MerkleBridgeError::CarbonAssetNotSet)));
+        assert!(!client.is_minted(&registry_id));
+
+        // Even with an invalid registry credit id (e.g. too short), CarbonAssetNotSet
+        // is returned first before any validation or state access occurs.
+        let short_id = String::from_str(&env, "SHORT");
+        let res_short = client.try_mint_wrapped(&user, &short_id, &proof, &0, &1);
+        assert_eq!(res_short, Err(Ok(MerkleBridgeError::CarbonAssetNotSet)));
+        assert!(!client.is_minted(&short_id));
     }
 
     #[test]
@@ -1210,6 +1438,39 @@ mod tests {
         let user = Address::generate(&env);
         let proof: Vec<BytesN<32>> = Vec::new(&env);
         client.mint_wrapped(&user, &registry_id, &proof, &0, &1); // Should panic: MintFailed
+    }
+
+    #[test]
+    fn test_mint_wrapped_failing_mint_does_not_set_minted_credit_flag() {
+        let (env, admin, updater) = setup_env();
+        let contract_id = create_contract(&env);
+        let client = MerkleBridgeClient::new(&env, &contract_id);
+
+        client.initialize(&admin, &updater);
+        wire_carbon_asset(&env, &client, &admin, &contract_id);
+
+        // Freeze minting on the CarbonAsset side so the cross-contract mint call fails
+        let carbon_asset_id = client.get_carbon_asset_contract();
+        let carbon_asset_client = carbon_asset::Client::new(&env, &carbon_asset_id);
+        carbon_asset_client.freeze_minting(&contract_id);
+
+        let registry_id = String::from_str(&env, "VER-737-FAIL-001");
+        let leaf_hash = compute_test_leaf_hash(&env, "VER-737-FAIL-001");
+        client.update_root(&updater, &1, &leaf_hash);
+        finalize_root(&env, &client, &admin, 1);
+
+        let user = Address::generate(&env);
+        let proof: Vec<BytesN<32>> = Vec::new(&env);
+
+        let res = client.try_mint_wrapped(&user, &registry_id, &proof, &0, &1);
+        assert_eq!(res, Err(Ok(MerkleBridgeError::MintFailed)));
+
+        // Failure-handling policy (#737): MintedCredit flag must NOT be set,
+        // so is_credit_minted returns false for a credit that was never actually minted on CarbonAsset.
+        assert!(!client.is_minted(&registry_id));
+
+        // Verify no CreditBridgedEvent was emitted for this failed mint
+        assert!(find_credit_bridged_event(&env).is_none());
     }
 
     #[test]
@@ -1354,7 +1615,8 @@ mod tests {
         assert_eq!(computed_root_0, root);
 
         // With wrong leaf_index = 1 (right child), concatenation order is inverted (leaf_1 || leaf_0)
-        let computed_root_wrong_idx = MerkleBridge::verify_merkle_proof(&env, leaf_0.clone(), &proof_0, 1);
+        let computed_root_wrong_idx =
+            MerkleBridge::verify_merkle_proof(&env, leaf_0.clone(), &proof_0, 1);
         assert_ne!(computed_root_wrong_idx, root);
 
         // Proof for leaf_1 is sibling leaf_0
@@ -1631,6 +1893,100 @@ mod tests {
         // Contains dot — not in allowed charset
         let bad_id = String::from_str(&env, "VER.123.ABC.456");
         client.mark_retired(&updater, &bad_id);
+    }
+
+    #[test]
+    fn test_epoch_credit_queries_include_mint_mapping_and_retirement() {
+        let (env, admin, updater) = setup_env();
+        let contract_id = create_contract(&env);
+        let client = MerkleBridgeClient::new(&env, &contract_id);
+        client.initialize(&admin, &updater);
+        wire_carbon_asset(&env, &client, &admin, &contract_id);
+
+        let user = Address::generate(&env);
+        let first_id = String::from_str(&env, "VER-EPOCH-001");
+        let first_root = compute_test_leaf_hash(&env, "VER-EPOCH-001");
+        client.update_root(&updater, &1, &first_root);
+        finalize_root(&env, &client, &admin, 1);
+        let first_token = client.mint_wrapped(&user, &first_id, &Vec::new(&env), &0, &1);
+
+        assert_eq!(client.get_epoch_credit_count(&1), 1);
+        assert_eq!(client.get_epoch_credit_count(&2), 0);
+        let first_page = client.get_epoch_credits_page(&1, &0, &50);
+        assert_eq!(first_page.len(), 1);
+        assert_eq!(first_page.get(0).unwrap().token_id, first_token);
+        assert_eq!(first_page.get(0).unwrap().leaf_index, 0);
+
+        let first_record = client.get_bridged_credit(&first_id).unwrap();
+        assert_eq!(first_record.epoch_id, 1);
+        assert_eq!(first_record.token_id, first_token);
+        assert!(!first_record.retired);
+
+        client.mark_retired(&updater, &first_id);
+        assert!(client.get_bridged_credit(&first_id).unwrap().retired);
+        assert!(
+            client
+                .get_epoch_credits_page(&1, &0, &50)
+                .get(0)
+                .unwrap()
+                .retired
+        );
+
+        let second_id = String::from_str(&env, "VER-EPOCH-002");
+        let second_root = compute_test_leaf_hash(&env, "VER-EPOCH-002");
+        client.update_root(&updater, &2, &second_root);
+        finalize_root(&env, &client, &admin, 2);
+        let second_token = client.mint_wrapped(&user, &second_id, &Vec::new(&env), &0, &2);
+
+        assert_eq!(client.get_epoch_credit_count(&1), 1);
+        assert_eq!(client.get_epoch_credit_count(&2), 1);
+        assert_eq!(
+            client.get_bridged_credit(&second_id).unwrap().token_id,
+            second_token
+        );
+    }
+
+    #[test]
+    fn test_epoch_credit_pagination_caps_limit_and_crosses_index_pages() {
+        let (env, admin, _updater) = setup_env();
+        let contract_id = create_contract(&env);
+        let client = MerkleBridgeClient::new(&env, &contract_id);
+        client.initialize(&admin, &_updater);
+
+        let credit_id = String::from_str(&env, "VER-PAGE-001");
+        let record = BridgedCredit {
+            registry_credit_id: credit_id.clone(),
+            token_id: 1,
+            epoch_id: 9,
+            minted_at: 123,
+            leaf_index: 0,
+            retired: false,
+        };
+        env.as_contract(&contract_id, || {
+            env.storage()
+                .persistent()
+                .set(&DataKey::BridgedCredit(credit_id.clone()), &record);
+            for page_number in 0..2u32 {
+                let page_start = page_number * EPOCH_INDEX_PAGE_SIZE;
+                let page_end = (page_start + EPOCH_INDEX_PAGE_SIZE).min(105);
+                let mut page = Vec::new(&env);
+                for _ in page_start..page_end {
+                    page.push_back(credit_id.clone());
+                }
+                env.storage()
+                    .persistent()
+                    .set(&DataKey::EpochCreditIndex(9, page_number), &page);
+            }
+            env.storage()
+                .persistent()
+                .set(&DataKey::EpochCreditCount(9), &105u32);
+        });
+
+        assert_eq!(client.get_epoch_credit_count(&9), 105);
+        assert_eq!(client.get_epoch_credits_page(&9, &0, &u32::MAX).len(), 50);
+        assert_eq!(client.get_epoch_credits_page(&9, &95, &50).len(), 10);
+        assert_eq!(client.get_epoch_credits_page(&9, &99, &3).len(), 3);
+        assert!(client.get_epoch_credits_page(&9, &105, &50).is_empty());
     }
 }
 

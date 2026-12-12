@@ -56,6 +56,7 @@ model Company {
   auditEvents              AuditEvent[]
   emissionSources          EmissionSource[]
   emissionRecords          EmissionRecord[]
+  idempotencyRecords       IdempotencyRecord[]
 
   materialityAssessments MaterialityAssessment[]
   esrsDisclosures        EsrsDisclosure[]
@@ -703,11 +704,13 @@ model Bid {
   bidPrice  Float
   quantity  Int
   status    String
+  idempotencyKey String?
   createdAt DateTime @default(now())
 
   @@index([auctionId])
   @@index([companyId])
   @@index([userId])
+  @@unique([auctionId, userId, idempotencyKey])
 }
 
 model RetirementSchedule {
@@ -736,6 +739,10 @@ model RetirementSchedule {
   runCount         Int                 @default(0)
   notifyBefore     Int?
   notifyAfter      Boolean             @default(true)
+  /// Execution lease (#814): set atomically by the runner instance that
+  /// claims this schedule; a run is only started when it is null or expired.
+  lockedUntil      DateTime?
+  lockedBy         String?
   executions       ScheduleExecution[]
   batchRetirements BatchRetirement[]
 
@@ -760,6 +767,10 @@ model ScheduleExecution {
   errorMessage  String?
   retryCount    Int                @default(0)
   nextRetryDate DateTime?
+  /// Retry lease (#814): claimed atomically so a failed execution is retried
+  /// by exactly one runner instance.
+  lockedUntil   DateTime?
+  lockedBy      String?
   batchItems    BatchRetirement[]
 
   @@index([scheduleId])
@@ -1644,4 +1655,24 @@ model CbamQuarterlyReport {
   @@index([companyId])
   @@index([status])
   @@map("cbam_quarterly_reports")
+}
+
+model IdempotencyRecord {
+  id             String    @id @default(cuid())
+  key            String
+  companyId      String
+  company        Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  route          String
+  requestHash    String
+  status         String    @default("pending") // "pending", "completed", "failed"
+  responseStatus Int?
+  responseBody   Json?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  expiresAt      DateTime
+
+  @@unique([companyId, key])
+  @@index([expiresAt])
+  @@index([companyId, status])
+  @@map("idempotency_records")
 }

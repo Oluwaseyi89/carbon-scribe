@@ -6,9 +6,9 @@ use soroban_sdk::{
     Address, Env, String as SorobanString, Vec,
 };
 
+use crate::storage;
 use crate::types::{CompactionConfig, Error, PaginatedProjects};
 use crate::validation::{validate_address, validate_ipfs_cid, validate_project_id};
-use crate::storage;
 use crate::{ProjectRegistry, ProjectRegistryClient};
 
 fn create_contract() -> (Env, Address, ProjectRegistryClient<'static>) {
@@ -95,9 +95,18 @@ fn test_validate_project_id_rejects_invalid_values() {
     let invalid_char_id = SorobanString::from_str(&env, "proj#001");
 
     assert_eq!(validate_project_id(&empty_id), Err(Error::InvalidProjectId));
-    assert_eq!(validate_project_id(&whitespace_id), Err(Error::InvalidProjectId));
-    assert_eq!(validate_project_id(&too_long_id), Err(Error::InvalidProjectId));
-    assert_eq!(validate_project_id(&invalid_char_id), Err(Error::InvalidProjectId));
+    assert_eq!(
+        validate_project_id(&whitespace_id),
+        Err(Error::InvalidProjectId)
+    );
+    assert_eq!(
+        validate_project_id(&too_long_id),
+        Err(Error::InvalidProjectId)
+    );
+    assert_eq!(
+        validate_project_id(&invalid_char_id),
+        Err(Error::InvalidProjectId)
+    );
 }
 
 #[test]
@@ -196,6 +205,73 @@ fn test_anchor_document_batch() {
 
     let history = client.get_document_history(&project_id);
     assert_eq!(history.len(), 3);
+}
+
+#[test]
+fn test_anchor_document_batch_limit_is_exposed_and_max_batch_succeeds() {
+    let (env, _, client) = create_contract();
+    let admin = Address::generate(&env);
+    let project_owner = Address::generate(&env);
+    let project_id = SorobanString::from_str(&env, "PROJ-001");
+    let ipfs_cid = SorobanString::from_str(&env, "QmXoypizjW3WknFiJnKLwHCnL72vedxjQkDDP1mXWo6uco");
+    let document_type = SorobanString::from_str(&env, "PDD");
+    let mut documents = Vec::new(&env);
+
+    client.initialize(&admin);
+    client.register_project(&project_id, &project_owner);
+    assert_eq!(client.get_max_batch_size(), 25);
+
+    for _ in 0..client.get_max_batch_size() {
+        documents.push_back((ipfs_cid.clone(), document_type.clone()));
+    }
+
+    let version_indices = client.anchor_document_batch(&project_id, &documents);
+    assert_eq!(version_indices.len(), client.get_max_batch_size());
+    assert_eq!(client.get_document_history(&project_id).len(), 25);
+}
+
+#[test]
+fn test_anchor_document_batch_over_limit_fails_before_storage_access() {
+    let (env, _, client) = create_contract();
+    let project_id = SorobanString::from_str(&env, "PROJ-001");
+    let ipfs_cid = SorobanString::from_str(&env, "QmXoypizjW3WknFiJnKLwHCnL72vedxjQkDDP1mXWo6uco");
+    let document_type = SorobanString::from_str(&env, "PDD");
+    let mut documents = Vec::new(&env);
+    for _ in 0..=25 {
+        documents.push_back((ipfs_cid.clone(), document_type.clone()));
+    }
+
+    assert_eq!(
+        client.try_anchor_document_batch(&project_id, &documents),
+        Err(Ok(Error::BatchTooLarge)),
+    );
+}
+
+#[test]
+fn test_anchor_document_batch_validates_all_items_before_writing() {
+    let (env, contract_id, client) = create_contract();
+    let admin = Address::generate(&env);
+    let project_owner = Address::generate(&env);
+    let project_id = SorobanString::from_str(&env, "PROJ-001");
+    let valid_cid = SorobanString::from_str(&env, "QmXoypizjW3WknFiJnKLwHCnL72vedxjQkDDP1mXWo6uco");
+    let valid_type = SorobanString::from_str(&env, "PDD");
+    let invalid_type = SorobanString::from_str(&env, &"x".repeat(101));
+    let mut documents = Vec::new(&env);
+    documents.push_back((valid_cid.clone(), valid_type));
+    documents.push_back((valid_cid, invalid_type));
+
+    client.initialize(&admin);
+    client.register_project(&project_id, &project_owner);
+
+    assert_eq!(
+        client.try_anchor_document_batch(&project_id, &documents),
+        Err(Ok(Error::InvalidDocumentType)),
+    );
+    let normalized_project_id = SorobanString::from_str(&env, "proj-001");
+    let history_was_not_written = env.as_contract(&contract_id, || {
+        storage::get_document_history(&env, &normalized_project_id).is_err()
+    });
+    assert!(history_was_not_written);
 }
 
 #[test]
@@ -326,6 +402,96 @@ fn test_valid_cid_min_length() {
     // Exactly 46 characters should pass
     let cid = SorobanString::from_str(&env, "QmXoypizjW3WknFiJnKLwHCnL72vedxjQkDDP1mXWo6uco");
     assert!(validate_ipfs_cid(&cid).is_ok());
+}
+
+// A second real, valid CIDv0 (distinct digest) to confirm the decode path
+// isn't coincidentally tied to one specific example.
+#[test]
+fn test_valid_cidv0_second_example() {
+    let env = Env::default();
+    let cid = SorobanString::from_str(&env, "QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG");
+    assert!(validate_ipfs_cid(&cid).is_ok());
+}
+
+// #639: a CIDv0 candidate with the correct "Qm" prefix, correct 46-character
+// length, and an entirely valid base58 charset throughout — exactly what the
+// old length+charset-only check accepted — but whose base58-decoded bytes do
+// not form a 0x12 0x20 (SHA2-256, 32-byte) multihash. Decoding this value
+// yields a second byte of 0x1e, not the required 0x20.
+#[test]
+fn test_invalid_cidv0_wrong_multihash_structure() {
+    let env = Env::default();
+    let cid = SorobanString::from_str(&env, "Qm11111111111111111111111111111111111111111111");
+    assert_eq!(validate_ipfs_cid(&cid), Err(Error::InvalidCidFormat));
+}
+
+// #639: a CIDv1 base32 candidate with the correct 'b' prefix, a length
+// matching a real CID, and an entirely valid base32 charset — but its
+// decoded bytes are all zero, giving a version byte of 0x00 instead of the
+// required CIDv1 marker 0x01.
+#[test]
+fn test_invalid_cidv1_base32_wrong_structure() {
+    let env = Env::default();
+    let cid = SorobanString::from_str(
+        &env,
+        "baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    );
+    assert_eq!(validate_ipfs_cid(&cid), Err(Error::InvalidCidFormat));
+}
+
+// #639: previously, any of these multibase prefixes was accepted the moment
+// the first byte matched — no charset check, no decoding. Each of these
+// candidates is a plausible length (46 chars, within the accepted range)
+// with a uniform, printable-ASCII body following the prefix. All must now
+// be rejected explicitly, since this contract implements decode-and-verify
+// logic only for CIDv0 ("Qm...") and CIDv1 base32 ("b...").
+#[test]
+fn test_unsupported_multibase_prefix_z_rejected() {
+    let env = Env::default();
+    let cid = SorobanString::from_str(&env, "zaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    assert_eq!(validate_ipfs_cid(&cid), Err(Error::InvalidCidFormat));
+}
+
+#[test]
+fn test_unsupported_multibase_prefix_z_uppercase_rejected() {
+    let env = Env::default();
+    let cid = SorobanString::from_str(&env, "Zaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    assert_eq!(validate_ipfs_cid(&cid), Err(Error::InvalidCidFormat));
+}
+
+#[test]
+fn test_unsupported_multibase_prefix_f_rejected() {
+    let env = Env::default();
+    let cid = SorobanString::from_str(&env, "faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    assert_eq!(validate_ipfs_cid(&cid), Err(Error::InvalidCidFormat));
+}
+
+#[test]
+fn test_unsupported_multibase_prefix_f_uppercase_rejected() {
+    let env = Env::default();
+    let cid = SorobanString::from_str(&env, "Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    assert_eq!(validate_ipfs_cid(&cid), Err(Error::InvalidCidFormat));
+}
+
+#[test]
+fn test_unsupported_multibase_prefix_u_rejected() {
+    let env = Env::default();
+    let cid = SorobanString::from_str(&env, "uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    assert_eq!(validate_ipfs_cid(&cid), Err(Error::InvalidCidFormat));
+}
+
+#[test]
+fn test_unsupported_multibase_prefix_u_uppercase_rejected() {
+    let env = Env::default();
+    let cid = SorobanString::from_str(&env, "Uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    assert_eq!(validate_ipfs_cid(&cid), Err(Error::InvalidCidFormat));
+}
+
+#[test]
+fn test_unsupported_multibase_prefix_b_uppercase_rejected() {
+    let env = Env::default();
+    let cid = SorobanString::from_str(&env, "Baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    assert_eq!(validate_ipfs_cid(&cid), Err(Error::InvalidCidFormat));
 }
 
 // ========== Monotonic Timestamp Tests ==========
@@ -508,7 +674,7 @@ fn test_manual_compaction_removes_duplicates() {
 
     client.initialize(&admin);
     client.register_project(&project_id, &anchorer);
-    
+
     env.ledger().set_timestamp(1000);
     client.anchor_document(&project_id, &ipfs_cid, &doc_type);
 
@@ -554,7 +720,7 @@ fn test_manual_compaction_emits_event() {
 
     client.initialize(&admin);
     client.register_project(&project_id, &anchorer);
-    
+
     env.ledger().set_timestamp(1000);
     client.anchor_document(&project_id, &ipfs_cid, &doc_type);
 
@@ -583,7 +749,7 @@ fn test_compaction_prunes_inactive_projects() {
     // Set short pruning age for testing
     let config = CompactionConfig {
         max_index_size: 100,
-        pruning_age_seconds: 500,  // 500 seconds
+        pruning_age_seconds: 500, // 500 seconds
         auto_compaction_enabled: false,
     };
     client.set_compaction_config(&config);
@@ -652,9 +818,7 @@ fn test_get_projects_by_anchorer_paginated() {
 
     // Create 5 projects and anchor docs to them
     let mut project_ids = Vec::new(&env);
-    let names = [
-        "PROJ-001", "PROJ-002", "PROJ-003", "PROJ-004", "PROJ-005"
-    ];
+    let names = ["PROJ-001", "PROJ-002", "PROJ-003", "PROJ-004", "PROJ-005"];
     for name in names {
         let pid = SorobanString::from_str(&env, name);
         project_ids.push_back(pid);
@@ -679,33 +843,45 @@ fn test_get_projects_by_anchorer_paginated() {
     );
 
     // Query with page_size = 2, starting at cursor 0
-    let page1: PaginatedProjects = client
-        .get_anchorer_projects_page(&anchorer, &Some(0), &Some(2));
+    let page1: PaginatedProjects = client.get_anchorer_projects_page(&anchorer, &Some(0), &Some(2));
 
     assert_eq!(page1.projects.len(), 2);
     assert_eq!(page1.total, 5);
     assert_eq!(page1.next_cursor, Some(2));
-    assert_eq!(page1.projects.get(0).unwrap(), normalized_project_ids.get(0).unwrap());
-    assert_eq!(page1.projects.get(1).unwrap(), normalized_project_ids.get(1).unwrap());
+    assert_eq!(
+        page1.projects.get(0).unwrap(),
+        normalized_project_ids.get(0).unwrap()
+    );
+    assert_eq!(
+        page1.projects.get(1).unwrap(),
+        normalized_project_ids.get(1).unwrap()
+    );
 
     // Second page
-    let page2: PaginatedProjects = client
-        .get_anchorer_projects_page(&anchorer, &Some(2), &Some(2));
+    let page2: PaginatedProjects = client.get_anchorer_projects_page(&anchorer, &Some(2), &Some(2));
 
     assert_eq!(page2.projects.len(), 2);
     assert_eq!(page2.total, 5);
     assert_eq!(page2.next_cursor, Some(4));
-    assert_eq!(page2.projects.get(0).unwrap(), normalized_project_ids.get(2).unwrap());
-    assert_eq!(page2.projects.get(1).unwrap(), normalized_project_ids.get(3).unwrap());
+    assert_eq!(
+        page2.projects.get(0).unwrap(),
+        normalized_project_ids.get(2).unwrap()
+    );
+    assert_eq!(
+        page2.projects.get(1).unwrap(),
+        normalized_project_ids.get(3).unwrap()
+    );
 
     // Third page (last partial page)
-    let page3: PaginatedProjects = client
-        .get_anchorer_projects_page(&anchorer, &Some(4), &Some(2));
+    let page3: PaginatedProjects = client.get_anchorer_projects_page(&anchorer, &Some(4), &Some(2));
 
     assert_eq!(page3.projects.len(), 1);
     assert_eq!(page3.total, 5);
     assert_eq!(page3.next_cursor, None);
-    assert_eq!(page3.projects.get(0).unwrap(), normalized_project_ids.get(4).unwrap());
+    assert_eq!(
+        page3.projects.get(0).unwrap(),
+        normalized_project_ids.get(4).unwrap()
+    );
 }
 
 #[test]
@@ -723,9 +899,8 @@ fn test_get_projects_by_anchorer_paginated_default_page_size() {
     client.anchor_document(&project_id, &ipfs_cid, &doc_type);
 
     // Query with no cursor and no page_size — uses defaults
-    let result: PaginatedProjects = client
-        .get_anchorer_projects_page(&anchorer, &None, &None);
-    
+    let result: PaginatedProjects = client.get_anchorer_projects_page(&anchorer, &None, &None);
+
     assert_eq!(result.projects.len(), 1);
     assert_eq!(result.total, 1);
     assert_eq!(result.next_cursor, None);
@@ -747,9 +922,9 @@ fn test_get_projects_by_anchorer_paginated_beyond_end() {
     client.anchor_document(&project_id, &ipfs_cid, &doc_type);
 
     // Query with cursor beyond the total
-    let result: PaginatedProjects = client
-        .get_anchorer_projects_page(&anchorer, &Some(10), &Some(5));
-    
+    let result: PaginatedProjects =
+        client.get_anchorer_projects_page(&anchorer, &Some(10), &Some(5));
+
     assert_eq!(result.projects.len(), 0);
     assert_eq!(result.total, 1);
     assert_eq!(result.next_cursor, None);
@@ -774,10 +949,10 @@ fn test_get_anchorer_index_size() {
     // Add some projects
     let p1 = SorobanString::from_str(&env, "PROJ-001");
     let p2 = SorobanString::from_str(&env, "PROJ-002");
-    
+
     client.register_project(&p1, &anchorer);
     client.register_project(&p2, &anchorer);
-    
+
     env.ledger().set_timestamp(1000);
     client.anchor_document(&p1, &ipfs_cid, &doc_type);
     client.anchor_document(&p2, &ipfs_cid, &doc_type);
@@ -818,7 +993,7 @@ fn test_auto_compaction_triggers_when_exceeding_threshold() {
     env.ledger().set_timestamp(1000);
     client.anchor_document(&p1, &ipfs_cid, &doc_type);
     client.anchor_document(&p2, &ipfs_cid, &doc_type);
-    
+
     // The third anchor should trigger auto-compaction (size check happens after add)
     // Since all projects are active, compaction keeps them all
     env.ledger().set_timestamp(1001);
@@ -859,7 +1034,10 @@ fn test_auto_compaction_disabled_does_not_trigger() {
     client.anchor_document(&p2, &ipfs_cid, &doc_type);
 
     let size = client.get_anchorer_index_size(&anchorer);
-    assert_eq!(size, 2, "Auto-compaction disabled so size should still be 2");
+    assert_eq!(
+        size, 2,
+        "Auto-compaction disabled so size should still be 2"
+    );
 }
 
 // ========== Address Validation Tests ==========
@@ -936,6 +1114,93 @@ fn test_owner_transferred_event_emitted() {
 
     assert_eq!(last.0, contract_id);
     assert_eq!(last.1.len(), 1, "OwnerTransferred should have 1 topic");
+}
+
+// #699
+#[test]
+fn test_project_registered_event_emitted() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let contract_id = env.register(ProjectRegistry, ());
+    let client = ProjectRegistryClient::new(&env, &contract_id);
+
+    let admin = Address::generate(&env);
+    let owner = Address::generate(&env);
+    let project_id = SorobanString::from_str(&env, "PROJ-001");
+
+    client.initialize(&admin);
+
+    let events_before = env.events().all().len();
+    client.register_project(&project_id, &owner);
+    let events_after = env.events().all().len();
+
+    assert_eq!(
+        events_after,
+        events_before + 1,
+        "register_project should emit exactly one event"
+    );
+
+    let events = env.events().all();
+    let last = events.get(events.len() - 1).unwrap();
+
+    assert_eq!(last.0, contract_id);
+    assert_eq!(last.1.len(), 1, "ProjectRegistered should have 1 topic");
+}
+
+// #699: a register_project call that fails (here, the project already
+// exists) must not emit a ProjectRegistered event — the function returns
+// its error before ever reaching storage::set_project_owner / the emit call.
+#[test]
+fn test_register_project_duplicate_emits_no_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let contract_id = env.register(ProjectRegistry, ());
+    let client = ProjectRegistryClient::new(&env, &contract_id);
+
+    let admin = Address::generate(&env);
+    let owner = Address::generate(&env);
+    let other_owner = Address::generate(&env);
+    let project_id = SorobanString::from_str(&env, "PROJ-001");
+
+    client.initialize(&admin);
+    client.register_project(&project_id, &owner);
+
+    let result = client.try_register_project(&project_id, &other_owner);
+    assert!(result.is_err());
+
+    assert!(
+        env.events().all().is_empty(),
+        "a failed register_project call must not emit an event"
+    );
+}
+
+// #699: the other documented failure mode — an invalid (contract) owner
+// address — must likewise emit no event.
+#[test]
+fn test_register_project_invalid_owner_emits_no_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let contract_id = env.register(ProjectRegistry, ());
+    let client = ProjectRegistryClient::new(&env, &contract_id);
+
+    let admin = Address::generate(&env);
+    let project_id = SorobanString::from_str(&env, "PROJ-001");
+
+    // A separate contract address is not a valid project owner.
+    let invalid_owner = env.register(ProjectRegistry, ());
+
+    client.initialize(&admin);
+
+    let result = client.try_register_project(&project_id, &invalid_owner);
+    assert!(result.is_err());
+
+    assert!(
+        env.events().all().is_empty(),
+        "a failed register_project call must not emit an event"
+    );
 }
 
 // ========== Two-Step Ownership Transfer Tests ==========

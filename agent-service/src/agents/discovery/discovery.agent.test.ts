@@ -9,17 +9,12 @@ vi.mock("../../shared/audit/audit-log.service.js", () => ({
   truncateToolOutput: (output: unknown) => output,
 }));
 
-const toolRunnerMock = vi.fn();
-vi.mock("../../llm/client.js", () => ({
-  anthropic: {
-    beta: {
-      messages: {
-        toolRunner: (...args: unknown[]) => toolRunnerMock(...args),
-      },
-    },
-  },
-  DEFAULT_MODEL: "claude-opus-5",
-}));
+import {
+  toolRunnerMock,
+  buildAnthropicClientModule,
+} from "../../test-utils/anthropic-client.double.js";
+
+vi.mock("../../llm/client.js", () => buildAnthropicClientModule());
 
 // A small, deterministic token budget so budget-exceeded tests don't need
 // unrealistically large usage figures to trip it (#701). Iteration count is
@@ -101,7 +96,14 @@ describe("runDiscoveryAgent", () => {
     expect(toolRunnerMock).toHaveBeenCalledTimes(1);
     const params = toolRunnerMock.mock.calls[0]![0];
     expect(params.model).toBe("claude-opus-5");
-    expect(params.system).toContain("credit-discovery agent");
+    expect(Array.isArray(params.system)).toBe(true);
+    expect(params.system[0]).toEqual(
+      expect.objectContaining({
+        type: "text",
+        text: expect.stringContaining("credit-discovery agent"),
+        cache_control: { type: "ephemeral" },
+      }),
+    );
     expect(params.tools.map((t: { name: string }) => t.name)).toContain(
       "search_marketplace_credits",
     );
@@ -522,6 +524,110 @@ describe("runDiscoveryAgent", () => {
 
       expect(result.status).toBe("drafted");
       expect(result.citations).toEqual([]);
+    });
+  });
+
+  // #708: assertCitationsForStatus (#705) only checks that *some* citation
+  // exists; this is the stricter per-recommendation check added on top of
+  // it — every recommended credit must have its own citation.
+  describe("per-recommendation citation enforcement (#708)", () => {
+    it("drafts normally when every recommendation has a matching citation", async () => {
+      toolRunnerMock.mockReturnValue(
+        fakeRunner({
+          finalMessage: {
+            stop_reason: "end_turn",
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  recommendations: [
+                    { creditId: "credit-1", justification: "Matches sector." },
+                    { creditId: "credit-2", justification: "Matches budget." },
+                  ],
+                  citations: [
+                    { source: "marketplace", reference: "credit-1" },
+                    { source: "marketplace", reference: "credit-2" },
+                  ],
+                }),
+              },
+            ],
+          },
+        }),
+      );
+
+      const result = await runDiscoveryAgent({
+        requestId: "req-all-cited",
+        requestedBy: "user-1",
+        input: {},
+      });
+
+      expect(result.status).toBe("drafted");
+    });
+
+    it("returns failed when one recommendation has no corresponding citation", async () => {
+      toolRunnerMock.mockReturnValue(
+        fakeRunner({
+          finalMessage: {
+            stop_reason: "end_turn",
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  recommendations: [
+                    { creditId: "credit-1", justification: "Matches sector." },
+                    { creditId: "credit-2", justification: "Matches budget." },
+                  ],
+                  // Only credit-1 is cited — credit-2 is an uncited claim.
+                  citations: [{ source: "marketplace", reference: "credit-1" }],
+                }),
+              },
+            ],
+          },
+        }),
+      );
+
+      const result = await runDiscoveryAgent({
+        requestId: "req-partially-cited",
+        requestedBy: "user-1",
+        input: {},
+      });
+
+      expect(result.status).toBe("failed");
+      expect((result.output as { error: string }).error).toContain("credit-2");
+      expect(auditRecord).toHaveBeenCalledWith(
+        expect.objectContaining({
+          requestId: "req-partially-cited",
+          status: "failed",
+        }),
+      );
+    });
+
+    it("does not reject a legitimate empty shortlist (zero recommendations, zero citations)", async () => {
+      toolRunnerMock.mockReturnValue(
+        fakeRunner({
+          finalMessage: {
+            stop_reason: "end_turn",
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  recommendations: [],
+                  citations: [],
+                  notes: "No credits matched the buyer's criteria.",
+                }),
+              },
+            ],
+          },
+        }),
+      );
+
+      const result = await runDiscoveryAgent({
+        requestId: "req-empty-shortlist",
+        requestedBy: "user-1",
+        input: {},
+      });
+
+      expect(result.status).toBe("drafted");
     });
   });
 });
