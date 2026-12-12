@@ -28,7 +28,6 @@ Current validation snapshot from this branch:
 9. Add invariant test ensuring burned tokens can never reappear in owner token lists.
 10. Add dedicated tests for all rejected status transitions (full transition matrix).
 11. Add dedicated tests for compliance hook failure paths (contract missing, malformed response).
-13. Add transfer throttling / circuit-breaker switch for emergency governance response.
 15. Add multisig-compatible admin model (role split for mint/config/oracle actions).
 16. Add explicit deprecation path for oracle rotation to avoid single-block trust flips.
 17. Add explicit check that retirement tracker address is contract account at configuration time.
@@ -42,7 +41,6 @@ Current validation snapshot from this branch:
 29. Add event for failed retirement attempts to improve auditability.
 30. Add index compaction/cleanup strategy for very large `EntityIndex` vectors.
 32. Add method to fetch retirement record count for deterministic pagination.
-33. Add immutable admin rotation delay/timelock on `update_carbon_asset_contract`.
 34. Add freeze switch that blocks contract address updates after governance finalization.
 35. Add storage TTL extension policy for retirement ledger permanence.
 36. Add full unit tests (currently zero tests for this contract).
@@ -54,7 +52,6 @@ Current validation snapshot from this branch:
 
 43. Enforce non-zero governance and carbon contract addresses at initialization.
 44. Add validation that deposited token actually exists and is custodied by pool contract.
-45. Add cross-contract transfer-in call to ensure custody is real, not metadata-only.
 
 49. Add replacement eligibility checks for `target_invalidated_token` before withdrawal.
 50. Add explicit mapping between replacement token and invalidated token for traceability.
@@ -71,7 +68,6 @@ Current validation snapshot from this branch:
 
 
 62. Move critical config keys to instance storage where appropriate for lower rent pressure.
-66. Add revocation/suspension status field for methodology tokens.
 67. Add explicit historical validity checks rather than current-authority-only evaluation.
 68. Add authority validity windows (start/end timestamps).
 
@@ -91,7 +87,6 @@ Current validation snapshot from this branch:
 
 88. Add support for time-bounded rule activation windows.
 
-90. Add event emissions for jurisdiction updates on addresses.
 91. Add pagination for active rule IDs and filtered rule retrieval.
 92. Add optimization for large rule sets (indexed match keys instead of linear scan).
 93. Add explicit fail-open/fail-closed policy switch for integration outages.
@@ -106,7 +101,6 @@ Current validation snapshot from this branch:
 102. Add one-time initialization guard with typed error return.
 
 106. Add explicit uniqueness strategy for `tag_id` namespace (global vs token-scoped).
-107. Add immutable revocation status flag instead of removing links only.
 110. Add query to retrieve attribute by `tag_id` directly.
 111. Add pagination for token attribute lists.
 112. Add issuer list bounds and pagination for `AllIssuers`.
@@ -126,7 +120,6 @@ Current validation snapshot from this branch:
 130. Add pruning/archive policy for large entity/type indexes.
 131. Add pagination for `get_events_by_contract` and `get_events_by_type_and_time`.
 132. Add filtered query support (time range, event type prefix, entity prefix).
-133. Add event for emitter authorization/revocation actions.
 134. Add governance controls for emergency emitter freeze.
 136. Add compatibility schema for external SIEM/audit export pipelines.
 137. Add benchmark tests for high-volume event insertion.
@@ -137,7 +130,6 @@ Current validation snapshot from this branch:
 ## Registry Contract (20 issues)
 
 141. Add max project count / quota strategy to protect storage growth.
-144. Add duplicate CID protection per project version history.
 
 146. Add document type allowlist or policy hooks.
 148. Add event for batch anchor summary in addition to per-document events.
@@ -156,7 +148,6 @@ Current validation snapshot from this branch:
 
 164. Define and enforce canonical Merkle tree serialization spec shared with relayer.
 166. Add replay protection keyed by `(epoch_id, registry_credit_id)` with explicit invariants.
-167. Add admin/updater rotation events and historical audit map.
 169. Add emergency epoch freeze for compromised relayer scenarios.
 170. Add cross-check that retired credits cannot be reactivated by future roots.
 171. Add retention/TTL strategy for `MerkleRoot`, minted, and retired flags.
@@ -181,7 +172,6 @@ Current validation snapshot from this branch:
 192. Add governance timelock before disabling vintage validation.
 194. Add fallback behavior when vintage oracle call fails (explicit policy).
 195. Add validation for `vintage` contract interface compatibility during configuration.
-196. Add pause switch for lock/release operations during incident response.
 197. Add force-release reason code and enhanced audit metadata.
 198. Add invariant tests for lock lifecycle (lock -> release/force_release -> removed state).
 199. Add tests for duplicate lock attempts and concurrent release races.

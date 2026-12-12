@@ -56,9 +56,6 @@ The items below are intended as real production-readiness issues from the curren
 39. FE-039: Add frontend handling for tenant-switch or tenant-mismatch responses
    Support enterprise users who belong to multiple organizations or hit stale tenant context without dropping into broken states.
 
-40. FE-040: Add support for API `401` recovery and refresh retry in all service modules
-   Ensure modules not using the shared auth HTTP layer can refresh tokens or fail consistently when authorization expires.
-
 41. FE-041: Migrate service modules to a single HTTP abstraction
    Consolidate overlapping fetch logic so marketplace, IPFS, retirement, compliance, and audit clients behave consistently.
 
@@ -89,9 +86,6 @@ The items below are intended as real production-readiness issues from the curren
 
 56. FE-056: Add retry and recovery UX for failed certificate anchoring
    When backend IPFS pinning degrades, expose status and remediation options instead of leaving silent warning states.
-
-57. FE-057: Add batch-action safeguards in IPFS manager
-   Prevent users from performing accidental bulk pin or delete operations without reviewing item counts and consequences.
 
 58. FE-058: Add portfolio drill-down from summary cards to transaction evidence
    Let users move from KPIs into retirements, purchases, and transfers without manually reconstructing the trail.
@@ -128,9 +122,6 @@ The items below are intended as real production-readiness issues from the curren
 71. FE-071: Add fallback handling for delayed transfer-status endpoints
    Avoid indefinite spinners when purchase status polling returns stale or incomplete transfer records.
 
-72. FE-072: Add batch transfer validation for oversized requests
-   Stop users from submitting batch payloads beyond backend or network limits and provide actionable chunking guidance.
-
 73. FE-073: Add transfer retry UX for idempotent blockchain operations
    Guide users through safe retry semantics when transaction submission times out but eventual chain confirmation is uncertain.
 
@@ -154,20 +145,8 @@ The items below are intended as real production-readiness issues from the curren
 82. FE-082: Add audit evidence panel to retirement success states
    Show document, transaction, and verification references immediately after retirement so the user can archive proof confidently.
 
-83. FE-083: Add schedule conflict detection in the retirement scheduling manager
-   Warn users when multiple schedules overlap the same credits, period, or reporting purpose.
-
 84. FE-084: Add timezone-safe recurrence preview for retirement schedules
    Display exact future execution dates under the user’s timezone so recurring retirements do not surprise finance or compliance teams.
-
-85. FE-085: Add bulk schedule management actions
-   Allow administrators to pause, delete, or edit groups of schedules instead of handling large programs one record at a time.
-
-86. FE-086: Add schedule execution history view
-   Show previous runs, reminders, failures, and next attempts so recurring retirement programs can be audited from the frontend.
-
-87. FE-087: Add partial-failure handling for recurring retirement batches
-   Surface when one line item in a scheduled batch fails so users do not assume the entire program completed successfully.
 
 89. FE-089: Add marketplace deep-linking for saved searches
    Let users share or bookmark complex discovery filters for repeated procurement workflows.
@@ -218,9 +197,6 @@ The items below are intended as real production-readiness issues from the curren
 
 108. FE-108: Add document-to-audit cross-linking in the UI
    Let users navigate from an uploaded certificate or evidence file to the actions and retirements it supports.
-
-110. FE-110: Add role-change confirmation and impact preview in team management
-   Explain what permissions will change before admins update a user’s role.
 
 111. FE-111: Add self-service profile editing and session device visibility
    Complete enterprise account management by exposing profile, device, and sign-out-of-other-sessions capabilities.
@@ -392,9 +368,6 @@ The items below are intended as real production-readiness issues from the curren
    Make it clear which features continue, which queue, and which fail so operators and frontend developers can plan appropriately.
 
 
-52. BE-052: Add explicit distinction between simulated and on-chain contract calls in domain workflows
-   Prevent business logic from treating simulated contract execution as equivalent to immutable blockchain confirmation.
-
 
 55. BE-055: Add Soroban transaction polling with finality thresholds
    Track submitted transactions until a trustworthy terminal state is reached instead of relying on one immediate follow-up lookup.
@@ -408,9 +381,6 @@ The items below are intended as real production-readiness issues from the curren
 
 59. BE-059: Add fallback strategy when Stellar RPC is degraded
    Support provider failover or controlled degradation instead of allowing all chain-backed endpoints to fail hard.
-
-60. BE-060: Add network-aware explorer and verification URLs in responses
-   Ensure returned transaction and certificate links always match the configured network so compliance evidence remains trustworthy.
 
 62. BE-062: Add backlog processing for unconfirmed contract calls
    Reconcile pending chain records in the background so statuses do not remain stuck after temporary RPC failures.
@@ -487,15 +457,6 @@ The items below are intended as real production-readiness issues from the curren
 89. BE-089: Add auth abuse detection signals and alerts
    Monitor repeated failed logins, suspicious refresh activity, and tenant bypass attempts for incident response.
 
-90. BE-090: Add production guardrails around development bootstrap seed behavior
-   Prove through automated checks that default seeded credentials can never be enabled in a production deployment.
-
-91. BE-091: Add override-token inventory and rotation policy
-   Review every environment-driven bypass token and give operators a formal mechanism to rotate and audit them.
-
-92. BE-092: Add request validation consistency audit across controllers
-   Ensure all DTOs, query params, and payloads are validated uniformly rather than relying on ad hoc service checks.
-
 94. BE-094: Add API versioning and deprecation policy
    Formalize how route changes are introduced so frontend and partner integrations do not break unexpectedly.
 
@@ -539,9 +500,6 @@ The items below are intended as real production-readiness issues from the curren
    Expose one auditable path from order to wallet transfer to retirement to support enterprise reporting and dispute resolution.
 
 
-112. BE-112: Add clock synchronization and canonical timing for auction closure
-   Base bidding windows on a stable server-side clock so participants are not advantaged or penalized by client or node drift.
-
 113. BE-113: Add reserve-price and winner-state invariants to auction tests
    Prove the auction engine handles edge cases like no bids, tied bids, or late submissions consistently.
 
@@ -572,9 +530,6 @@ The items below are intended as real production-readiness issues from the curren
 126. BE-126: Add background job scheduling isolation from request-serving nodes
    Separate cron-like workload execution from API traffic so schedule spikes do not impact interactive performance.
 
-
-128. BE-128: Add retry and poison-message handling for scheduled execution failures
-   Distinguish transient scheduler errors from permanently invalid schedules to avoid endless reprocessing loops.
 
 129. BE-129: Add notification and reminder delivery guarantees for schedules
    Track whether reminder events were actually sent so compliance teams can trust execution communications.

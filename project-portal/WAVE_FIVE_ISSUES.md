@@ -79,18 +79,12 @@
 
 
 
-49. **Replace placeholder GeoHash in minting metadata** — The carbon asset GeoHash is a zero-value byte array rather than a hash of the project's actual registered boundary polygon.
-
 50. **Move minting to an async background job** — The Soroban transaction submission blocks the HTTP handler for the full network round-trip duration, creating timeout risk under load.
 
 ---
 
 ### 🟠 Stellar / Soroban Integration
 
-
-53. **Switch methodology contract RPC URL from testnet to mainnet** — `defaultSorobanRPCURL` in `methodology/contract_client.go` also points to testnet, causing live methodologies to be registered on the wrong Stellar network.
-
-54. **Replace MockSorobanClient in inventory service with live RPC** — `inventory.NewMockSorobanClient()` is wired into `main.go` and returns fake token balances to real users querying credit holdings.
 
 55. **Complete XDR response decoding in Soroban inventory client** — The `BalanceOf` method in `soroban_client.go` returns an error for non-integer XDR types, making balance queries fragile for non-standard assets.
 
@@ -145,16 +139,12 @@
 
 77. **Implement password reset request and confirm flow** — No password reset token creation or confirmation endpoint exists in the auth module.
 
-78. **Rotate refresh tokens on each use** — Refresh tokens are long-lived and not invalidated on use, enabling token replay if a refresh token is intercepted.
-
 79. **Implement full SEP-10 challenge-response compliance** — The Stellar authenticator verifies signatures but does not enforce all SEP-10 spec requirements (domain, web auth endpoint, timebounds).
 
 ---
 
 ### 🟠 Security Hardening
 
-
-83. **Add security response headers middleware** — No `Content-Security-Policy`, `X-Frame-Options`, `X-Content-Type-Options`, or `Strict-Transport-Security` headers are set on any response.
 
 
 ---
@@ -186,15 +176,11 @@
 
 98. **Generate and store forward sale contract PDF** — The contract hash is computed and stored, but no PDF document is generated and attached to the agreement record.
 
-99. **Validate deposit payment status before marking forward sale active** — The deposit boolean field is toggled by the API caller without any payment gateway confirmation, allowing fraudulent activation.
-
 100. **Implement Stripe webhook endpoint for async payment status** — No `/webhooks/stripe` endpoint exists to reactively update payment records from Stripe's asynchronous event stream.
 
 ---
 
 ### 🟡 Collaboration
-
-102. **Enforce maximum comment thread nesting depth** — Comment threads allow unlimited recursive nesting with no depth cap, enabling malformed data that can cause stack overflows in recursive renderers.
 
 103. **Trigger email notification on task assignment** — Assigning a task to a team member calls the collaboration service but does not dispatch any notification through the notifications module.
 
@@ -315,8 +301,6 @@
 
 146. **Add `X-User-ID` audit trail for collaboration mutations** — Comment creation and task assignment calls accept `user_id` from the request body rather than extracting it from the verified JWT claim.
 
-147. **Return project membership check before allowing task creation** — The task creation endpoint does not verify that the acting user is a member of the project, allowing cross-project task injection.
-
 148. **Add maximum resource file size validation in resource library handler** — The resource library upload endpoint has no server-side file size cap, enabling storage exhaustion uploads.
 
 149. **Paginate team members list endpoint** — The team members endpoint returns all members of a project in a single response with no pagination, which degrades for large teams.
@@ -370,8 +354,6 @@
 
 34. **Deduplicate concurrent identical API requests** — Multiple components mounting simultaneously issue the same API call without deduplication, creating redundant network traffic.
 
-36. **Validate that API base URL uses HTTPS in production builds** — No check prevents the `NEXT_PUBLIC_API_URL` from being an insecure `http://` URL in a production deployment.
-
 ---
 
 ### 🟠 Authentication UI
@@ -404,8 +386,6 @@
 
 53. **Wire `ServiceHealthTable` to live service health data** — The table renders placeholder rows without binding to the `services` array from the health store.
 
-54. **Persist `HealthCheckConfigurator` form submissions to backend** — The configurator form submits changes locally only; no API call saves the new health check configuration.
-
 55. **Wire `CheckResultsTimeline` to health check results endpoint** — No `fetchChecksHistory` API call exists; the timeline renders perpetually empty.
 
 56. **Bind `MetricsTimeSeries` chart to health store metrics data** — The chart component renders an empty container without binding the `metrics` array from the health slice to the Recharts series.
@@ -414,8 +394,6 @@
 59. **Wire `DependencyGraph` to live dependency data** — The graph renders static example nodes instead of the `dependencies` array returned by `fetchDependenciesApi`.
 
 60. **Connect `NodeDetailPanel` to selected node from dependency graph** — The panel shows generic placeholder text regardless of which graph node the user has selected.
-
-61. **Wire `DailyReportViewer` to reports API** — The viewer renders a date picker with no API call to fetch and display the selected day's monitoring report.
 
 
 64. **Bind `UptimeChart` to historical uptime API data** — The chart is rendered with dummy static data points rather than data from `fetchUptimeApi`.
@@ -479,10 +457,6 @@
 
 ### 🟠 Projects Components
 
-88. **Open edit form when pencil icon is clicked on project detail page** — The edit icon renders on the project detail page header but its click handler does not open any edit form or modal.
-
-89. **Render financing components in project financing tab** — The financing tab name appears in the detail page tab list but its panel renders no content.
-
 90. **Render monitoring components in project monitoring tab** — The monitoring tab renders an empty panel with no components or data.
 
 91. **Add verification status section to project detail page** — The project detail page has no section for credit verification status, audit results, or verification document links.
@@ -515,8 +489,6 @@
 
 104. **Implement full keyboard navigation for the portal sidebar** — The sidebar cannot be fully navigated using only a keyboard; focus management between nav items is broken.
 
-105. **Add focus trap to all modal dialogs** — `InviteUserModal`, `DeleteProjectDialog`, and `TaskDetailModal` do not trap keyboard focus within the overlay, allowing tab to escape to background content.
-
 106. **Restore visible focus rings on interactive elements** — Tailwind's `outline-none` utility is applied broadly, removing focus rings without providing an accessible alternative.
 
 107. **Fix color contrast for colored status badges** — Green success, amber warning, and red error badges on the project list and task board do not meet the WCAG AA 4.5:1 contrast ratio.
@@ -544,8 +516,6 @@
 ### 🟡 Security
 
 116. **Sanitize user-generated comment content before rendering** — Comment text from the API is rendered directly into the DOM without DOMPurify sanitization, enabling stored XSS.
-
-117. **Validate post-login redirect URLs to prevent open redirect** — The redirect URL parameter accepted after login is not validated against an allowlist, enabling phishing via crafted redirect URLs.
 
 119. **Add CSRF double-submit cookie or `SameSite=Strict` enforcement** — Mutating requests from the frontend do not include a CSRF token; relying on SameSite alone is insufficient for cross-origin form submissions.
 

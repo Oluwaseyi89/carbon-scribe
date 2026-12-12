@@ -6,26 +6,21 @@ Entries already filed as GitHub issues (labeled `agent-service`) are removed fro
 
 ## Foundation & Infra (1–14)
 
-2. **Add docker-compose entry for local development** — Let contributors run agent-service alongside corporate-platform and project-portal with one command.
 4. **Add readiness check for Anthropic API reachability** — Verify the Anthropic client can reach the API before reporting the service ready.
 5. **Add readiness check for corporate-platform-backend reachability** — Confirm the upstream service is reachable before marking agent-service ready to serve traffic.
 6. **Add readiness check for project-portal-backend reachability** — Confirm the upstream Go service is reachable before marking agent-service ready to serve traffic.
 10. **Add environment variable validation on startup** — Fail fast with a clear error if required env vars are missing or malformed, instead of surfacing failures at request time.
 11. **Extend `.env.example` as new config lands** — Add entries for rate limits, timeouts, and log level as those features are introduced.
-12. **Set up Kubernetes deployment manifest** — Add a `k8s/deployment.yaml` mirroring the liveness/readiness probe configuration documented in `implementation.md`.
 14. **Document local development setup in agent-service** — Add a README covering install, env setup, and how to run against local corporate-platform/project-portal instances.
 
 ## LLM Client & Reliability (15–22)
 
-20. **Add a circuit breaker for the Anthropic client** — Stop issuing new LLM calls temporarily after repeated failures, instead of retrying into a known outage.
 21. **Add streaming support for long-running agent runs** — Let long compliance-report drafts stream partial output back to the caller instead of blocking until completion.
 22. **Pin and document the Claude model version per agent** — Decide whether all four agents share `AGENT_MODEL` or need per-agent model overrides, and document the choice.
 
 ## Audit Log (23–29)
 
 25. **Link agent-service audit entries to corporate-platform's audit-trail module** — Decide whether agent decisions should be pushed into the existing `audit-trail` service so compliance history lives in one place.
-26. **Add an audit log query endpoint** — Expose a read API so support/compliance staff can look up what an agent did for a given `requestId`.
-27. **Add an audit log retention policy** — Define and implement how long agent audit entries are kept, matching whatever policy `project-portal-backend/internal/compliance/retention` already uses.
 29. **Add audit log write failure handling** — Decide what happens to an agent run if the audit write itself fails (block the response? log a fallback warning?).
 
 ## Guardrails & Approval (30–37)
@@ -38,7 +33,6 @@ Entries already filed as GitHub issues (labeled `agent-service`) are removed fro
 
 ## Auth & Middleware (38–45)
 
-41. **Add CORS configuration** — Decide which origins are allowed to call agent-service directly, if any.
 44. **Add an API-key mechanism for external callers** — Decide if any caller outside corporate-platform/project-portal needs access, and if so how it's authenticated.
 45. **Write tests for the auth middleware** — Cover missing token, wrong token, and valid token cases for `requireInternalAuth`.
 
@@ -46,13 +40,9 @@ Entries already filed as GitHub issues (labeled `agent-service`) are removed fro
 
 46. **Publish `AgentRunRequest`/`AgentRunResult` as a shared npm package** — Let corporate-platform-backend (TypeScript) import the same types instead of redeclaring them.
 47. **Generate a Go-compatible schema for project-portal** — Since project-portal-backend is Go, produce an OpenAPI/JSON-schema contract it can codegen from.
-49. **Version the agent run API** — Decide on a versioning strategy (`/v1/agents/...`) before external callers depend on the current shape.
 
 ## Corporate-Platform Client (51–62)
 
-53. **Implement `getComplianceFramework(framework)`** — Fetch framework-specific reporting requirements from the `csrd`/`cbam`/`corsia`/`sbti`/`ghg-protocol` modules.
-54. **Implement `getRetirementHistory(companyId)`** — Back the compliance-report agent's evidence-gathering tool.
-55. **Implement `getAuditTrailEntries(companyId, period)`** — Pull prior audit-trail records into compliance-report evidence.
 57. **Add retry logic to the corporate-platform HTTP client** — Handle transient 5xx/network failures from corporate-platform-backend gracefully.
 58. **Add response schema validation for corporate-platform client calls** — Validate responses with Zod so a backend contract change fails loudly instead of silently.
 59. **Add a mock/fixture mode for the corporate-platform client** — Let agent developers run agents locally without a live corporate-platform-backend instance.
@@ -62,7 +52,6 @@ Entries already filed as GitHub issues (labeled `agent-service`) are removed fro
 ## Project-Portal Client (63–74)
 
 65. **Implement `getMonitoringAlerts(projectId, since)`** — Back the alert-triage agent's correlation tool.
-66. **Implement `getSatelliteTimeseries(projectId, metric)`** — Fetch NDVI/biomass time series for alert-triage correlation.
 67. **Implement `getIoTSensorReadings(projectId, since)`** — Fetch soil/methane/wildlife sensor data for alert-triage correlation.
 68. **Implement `getWeatherContext(projectId, since)`** — Fetch weather data so alert-triage can distinguish seasonal variation from genuine events.
 70. **Add retry logic to the project-portal HTTP client** — Handle transient 5xx/network failures from project-portal-backend gracefully.
@@ -112,10 +101,8 @@ Entries already filed as GitHub issues (labeled `agent-service`) are removed fro
 
 ## Alert-Triage Agent (114–125)
 
-115. **Finish `get_monitoring_signals` tool implementation** — Call the real satellite/IoT/weather client methods once issues #64–68 land.
 116. **Add an escalation-decision output field** — Have the agent return a clear escalate/suppress/needs-more-data verdict, not just prose.
 118. **Add a false-positive feedback loop** — Let a human's "this wasn't real" correction be logged and used to tune future triage decisions.
-119. **Add a triage-latency budget** — Since alerts are time-sensitive, cap how long this agent run is allowed to take before falling back to the existing rule-based alert.
 120. **Write unit tests for `alert-triage.tools.ts`** — Test `get_monitoring_signals` input validation independent of the LLM loop.
 121. **Write integration tests for `POST /agents/alert-triage/run`** — Cover the full request/response cycle including auth and audit logging.
 122. **Add an alert-triage evaluation harness** — Build a labeled set of historical alerts (true positive/seasonal/sensor fault) and grade triage accuracy against them.
@@ -127,7 +114,6 @@ Entries already filed as GitHub issues (labeled `agent-service`) are removed fro
 126. **Add a shared test-fixture library for agent requests** — Centralize sample `AgentRunRequest` payloads used across all four agents' test suites.
 127. **Add end-to-end tests spanning agent-service → corporate-platform-backend** — Run against a docker-composed stack to catch cross-service contract drift.
 128. **Add end-to-end tests spanning agent-service → project-portal-backend** — Run against a docker-composed stack to catch cross-service contract drift.
-129. **Add test coverage reporting to CI** — Extend `.github/workflows/agent-service.yml` with a coverage step and a minimum-coverage gate.
 130. **Add contract tests for the Anthropic tool schemas** — Verify each `betaZodTool` input schema stays in sync with what its `run` function expects.
 133. **Add snapshot tests for each agent's system prompt** — Catch accidental prompt-wording regressions during refactors.
 134. **Add tests for the audit log's failure modes** — Verify agent runs behave correctly when the audit sink is unavailable.
@@ -135,7 +121,6 @@ Entries already filed as GitHub issues (labeled `agent-service`) are removed fro
 
 ## CI/CD & DevOps (136–144)
 
-137. **Add a Dockerfile build-and-push step to CI** — Publish a container image on merge to `main`, once issue #1 lands.
 138. **Add branch-protection-friendly required-status-check naming** — Confirm the workflow's job name is registered as a required check for `agent-service/**` PRs.
 139. **Add a staging deployment workflow** — Auto-deploy agent-service to a staging environment on merge to `develop`.
 140. **Add secrets management for `ANTHROPIC_API_KEY` in CI/CD** — Wire the key into GitHub Actions secrets and the deployment target's secret store, not `.env` files.
